@@ -1,0 +1,183 @@
+//
+// dropzone.scss
+//
+
+.dropzone {
+    border: 2px dashed $input-border-color;
+    background: $input-bg;
+    border-radius: 6px;
+    cursor: pointer;
+    min-height: 120px;
+    padding: 16px;
+
+    .dz-message {
+        align-items: center;
+        display: flex;
+        gap: 14px;
+        justify-content: center;
+        margin: 0;
+        min-height: 86px;
+        text-align: left;
+
+        h5,
+        h3 {
+            margin-bottom: 4px;
+        }
+    }
+
+    .dz-upload-icon {
+        align-items: center;
+        background: rgba(var(--#{$prefix}primary-rgb), 0.12);
+        border-radius: 50%;
+        color: var(--#{$prefix}primary);
+        display: inline-flex;
+        flex: 0 0 54px;
+        height: 54px;
+        justify-content: center;
+        width: 54px;
+    }
+
+    .dz-preview-list {
+        display: grid;
+        gap: 10px;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        margin-top: 14px;
+    }
+
+    .dz-file-row {
+        align-items: center;
+        background: rgba(var(--#{$prefix}light-rgb), 0.04);
+        border: 1px solid $input-border-color;
+        border-radius: 6px;
+        display: grid;
+        gap: 12px;
+        grid-template-columns: 56px minmax(0, 1fr) 34px;
+        padding: 10px;
+    }
+
+    .dz-file-thumb {
+        align-items: center;
+        background: rgba(var(--#{$prefix}secondary-rgb), 0.12);
+        border-radius: 6px;
+        color: $text-muted;
+        display: flex;
+        font-size: 26px;
+        height: 56px;
+        justify-content: center;
+        overflow: hidden;
+        width: 56px;
+
+        img {
+            height: 100%;
+            object-fit: cover;
+            width: 100%;
+        }
+    }
+
+    .dz-file-meta {
+        min-width: 0;
+    }
+
+    .dz-file-name {
+        color: $body-color;
+        font-weight: $font-weight-semibold;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .dz-file-detail {
+        color: $text-muted;
+        font-size: 13px;
+        margin-top: 2px;
+    }
+
+    .dz-file-remove {
+        align-items: center;
+        color: $danger;
+        display: inline-flex;
+        font-size: 20px;
+        height: 34px;
+        justify-content: center;
+        padding: 0;
+        text-decoration: none;
+        width: 34px;
+    }
+
+    &.dz-started {
+        .dz-message {
+            display: none;
+        }
+    }
+}
+
+.attachment-list {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.attachment-row {
+    align-items: center;
+    background: rgba(var(--#{$prefix}light-rgb), 0.04);
+    border: 1px solid $input-border-color;
+    border-radius: 6px;
+    display: grid;
+    gap: 10px;
+    grid-template-columns: 38px minmax(0, 1fr) auto auto;
+    padding: 8px 10px;
+}
+
+.attachment-icon {
+    align-items: center;
+    background: rgba(var(--#{$prefix}primary-rgb), 0.12);
+    border-radius: 6px;
+    color: var(--#{$prefix}primary);
+    display: inline-flex;
+    font-size: 20px;
+    height: 38px;
+    justify-content: center;
+    width: 38px;
+}
+
+.attachment-meta {
+    min-width: 0;
+}
+
+.attachment-name,
+.attachment-detail {
+    display: block;
+}
+
+.attachment-name {
+    color: $body-color;
+    font-weight: $font-weight-semibold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attachment-detail {
+    color: $text-muted;
+    font-size: 13px;
+}
+
+.attachment-download,
+.attachment-remove {
+    align-items: center;
+    display: inline-flex;
+    font-size: 20px;
+    height: 34px;
+    justify-content: center;
+    padding: 0;
+    text-decoration: none;
+    width: 34px;
+}
+
+.attachment-download {
+    color: var(--#{$prefix}primary);
+}
+
+.attachment-remove {
+    color: $danger;
+}
