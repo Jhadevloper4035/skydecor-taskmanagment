@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { createUser, getUser, listUsers, updateUser } from '../src/controllers/user.controller.js';
+import { createUser, getUser, listHierarchyUsers, listUsers, updateUser } from '../src/controllers/user.controller.js';
 import { User } from '../src/models/user.model.js';
 
 const originalExists = User.exists;
@@ -8,6 +8,8 @@ const originalFind = User.find;
 const originalFindById = User.findById;
 const originalFindByIdAndUpdate = User.findByIdAndUpdate;
 const originalCreate = User.create;
+const originalFindOne = User.findOne;
+const originalCountDocuments = User.countDocuments;
 
 function res() {
   return {
@@ -24,12 +26,26 @@ function res() {
   };
 }
 
+function directReportQuery(userId) {
+  return {
+    status: 'active',
+    role: { $nin: ['superadmin', 'admin'] },
+    $or: [
+      { reportingTo: userId },
+      { reportingTo: { $exists: false }, manager: userId },
+      { reportingTo: { $exists: false }, additionalDirectors: userId },
+    ],
+  };
+}
+
 afterEach(() => {
   User.exists = originalExists;
   User.find = originalFind;
   User.findById = originalFindById;
   User.findByIdAndUpdate = originalFindByIdAndUpdate;
   User.create = originalCreate;
+  User.findOne = originalFindOne;
+  User.countDocuments = originalCountDocuments;
 });
 
 test('cannot create a second admin user', async () => {
@@ -126,6 +142,325 @@ test('admin lists non-privileged users only', async () => {
   assert.deepEqual(response.body.data, []);
 });
 
+test('admin hierarchy excludes inactive users', async () => {
+  let filter;
+  User.find = (value) => {
+    filter = value;
+    return {
+      select() {
+        return this;
+      },
+      limit() {
+        return Promise.resolve([]);
+      },
+    };
+  };
+
+  const response = res();
+  await listHierarchyUsers({ user: { role: 'admin' } }, response);
+
+  assert.deepEqual(filter, { role: { $nin: ['superadmin', 'admin'] }, status: 'active' });
+  assert.deepEqual(response.body.data, []);
+});
+
+test('manager hierarchy includes every configured descendant', async () => {
+  const queries = [];
+  User.find = (filter) => {
+    if (filter._id) {
+      return { select() { return this; }, limit() { return Promise.resolve([{ _id: 'lead-1' }, { _id: 'lead-2' }, { _id: 'member-1' }]); } };
+    }
+    queries.push(filter);
+    const parentId = filter.$or[0].reportingTo;
+    const users = parentId === 'manager-1'
+      ? [{ _id: 'lead-1' }, { _id: 'lead-2' }]
+      : parentId === 'lead-1'
+        ? [{ _id: 'member-1' }]
+        : [];
+    return {
+      select() {
+        return this;
+      },
+      limit() { return Promise.resolve(users); },
+    };
+  };
+
+  const response = res();
+  const manager = { _id: 'manager-1', role: 'manager', name: 'Manager' };
+  await listHierarchyUsers({ user: manager }, response);
+
+  assert.deepEqual(queries, [directReportQuery('manager-1'), directReportQuery('lead-1'), directReportQuery('lead-2'), directReportQuery('member-1')]);
+  assert.deepEqual(response.body.data.map((user) => user._id), ['manager-1', 'lead-1', 'lead-2', 'member-1']);
+});
+
+test('director hierarchy includes every configured descendant', async () => {
+  const queries = [];
+  User.find = (filter) => {
+    if (filter._id) {
+      return { select() { return this; }, limit() { return Promise.resolve([{ _id: 'manager-1' }, { _id: 'lead-1' }, { _id: 'member-1' }]); } };
+    }
+    queries.push(filter);
+    const parentId = filter.$or[0].reportingTo;
+    const users = parentId === 'director-1'
+      ? [{ _id: 'manager-1' }]
+      : parentId === 'manager-1'
+        ? [{ _id: 'lead-1' }]
+        : parentId === 'lead-1'
+          ? [{ _id: 'member-1' }]
+          : [];
+    return {
+      select() {
+        return this;
+      },
+      limit() { return Promise.resolve(users); },
+    };
+  };
+
+  const response = res();
+  const director = { _id: 'director-1', role: 'director', name: 'Director' };
+  await listHierarchyUsers({ user: director }, response);
+
+  assert.deepEqual(queries, [directReportQuery('director-1'), directReportQuery('manager-1'), directReportQuery('lead-1'), directReportQuery('member-1')]);
+  assert.deepEqual(response.body.data.map((user) => user._id), ['director-1', 'manager-1', 'lead-1', 'member-1']);
+});
+
+test('team lead hierarchy includes configured descendants', async () => {
+  const queries = [];
+  User.find = (filter) => {
+    if (filter._id) {
+      return { select() { return this; }, limit() { return Promise.resolve([{ _id: 'member-1' }]); } };
+    }
+    queries.push(filter);
+    return {
+      select() {
+        return this;
+      },
+      limit() { return Promise.resolve(filter.$or[0].reportingTo === 'lead-1' ? [{ _id: 'member-1' }] : []); },
+    };
+  };
+
+  const response = res();
+  const teamLead = { _id: 'lead-1', role: 'team-lead', name: 'Team Lead' };
+  await listHierarchyUsers({ user: teamLead }, response);
+
+  assert.deepEqual(queries, [directReportQuery('lead-1'), directReportQuery('member-1')]);
+  assert.deepEqual(response.body.data.map((user) => user._id), ['lead-1', 'member-1']);
+});
+
+test('team lead lists every configured descendant', async () => {
+  const queries = [];
+  User.find = (filter) => {
+    if (filter._id) {
+      return { sort() { return this; }, limit() { return Promise.resolve([{ _id: 'member-1' }]); } };
+    }
+    queries.push(filter);
+    return {
+      select() { return this; },
+      limit() { return Promise.resolve(filter.$or[0].reportingTo === 'lead-1' ? [{ _id: 'member-1' }] : []); },
+      sort() {
+        return this;
+      },
+    };
+  };
+
+  const response = res();
+  await listUsers({ user: { _id: 'lead-1', role: 'team-lead' } }, response);
+
+  assert.deepEqual(queries, [directReportQuery('lead-1'), directReportQuery('member-1')]);
+  assert.deepEqual(response.body.data.map((user) => user._id), ['member-1']);
+});
+
+test('manager cannot create users', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'manager-1', role: 'manager' },
+      body: { name: 'New Lead', email: 'lead@example.com', phone: '9876543210', password: 'secret-password', role: 'team-lead' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('director cannot create users', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'director-1', role: 'director' },
+      body: { name: 'New Manager', email: 'manager@example.com', phone: '9876543210', password: 'secret-password', role: 'manager' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('superadmin can add a second active director to a manager', async () => {
+  User.findById = async () => ({ _id: 'manager-1', role: 'manager', manager: 'director-1', additionalDirectors: [] });
+  User.findOne = async (filter) => ({ _id: filter._id, role: 'director', status: 'active' });
+  User.countDocuments = async () => 0;
+  User.find = () => ({
+    select() {
+      return Promise.resolve([{ _id: 'director-2' }]);
+    },
+  });
+  User.findByIdAndUpdate = async (_id, update) => ({ _id, ...update });
+
+  const response = res();
+  await updateUser(
+    {
+      user: { _id: 'superadmin-1', role: 'superadmin' },
+      params: { id: 'manager-1' },
+      body: { additionalDirectors: ['director-2'] },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.data.additionalDirectors, ['director-2']);
+});
+
+test('administrator can configure multiple reporting relationships without role restrictions', async () => {
+  let savedUpdate;
+  User.findById = async () => ({ _id: 'employee-1', role: 'sales', reportingTo: [] });
+  User.find = (filter) => {
+    const users = filter._id ? [{ _id: 'director-1' }, { _id: 'manager-1' }] : [];
+    return { select() { return this; }, limit() { return Promise.resolve(users); } };
+  };
+  User.findByIdAndUpdate = async (_id, update) => {
+    savedUpdate = update;
+    return { _id, ...update };
+  };
+
+  const response = res();
+  await updateUser(
+    {
+      user: { _id: 'admin-1', role: 'admin' },
+      params: { id: 'employee-1' },
+      body: { reportingTo: ['director-1', 'manager-1'] },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(savedUpdate.reportingTo, ['director-1', 'manager-1']);
+});
+
+test('director cannot create a team lead directly', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'director-1', role: 'director' },
+      body: { name: 'New Lead', email: 'lead@example.com', phone: '9876543210', password: 'secret-password', role: 'team-lead' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('director keeps a promoted manager in their own branch', async () => {
+  User.findById = async () => ({ _id: 'lead-1', role: 'team-lead', manager: 'manager-1' });
+  User.findOne = async (filter) => ({ _id: filter._id, role: 'director', status: 'active' });
+  User.countDocuments = async () => 0;
+  User.findByIdAndUpdate = async (_id, update) => {
+    assert.equal(update.role, 'manager');
+    assert.equal(update.manager, 'director-1');
+    return { _id, ...update };
+  };
+
+  const response = res();
+  await updateUser(
+    { user: { _id: 'director-1', role: 'director' }, params: { id: 'lead-1' }, body: { role: 'manager' } },
+    response,
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.data.manager, 'director-1');
+});
+
+test('director can update a team lead under one of their managers', async () => {
+  let scopeQuery;
+  User.findById = async () => ({ _id: 'lead-1', role: 'team-lead', manager: 'manager-1' });
+  User.findOne = async (filter) => {
+    scopeQuery = filter;
+    return { _id: 'manager-1', role: 'manager', manager: 'director-1' };
+  };
+  User.findByIdAndUpdate = async (_id, update) => ({ _id, role: 'team-lead', manager: 'manager-1', ...update });
+
+  const response = res();
+  await updateUser(
+    { user: { _id: 'director-1', role: 'director' }, params: { id: 'lead-1' }, body: { name: 'Updated Lead' } },
+    response,
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(scopeQuery, {
+    _id: 'manager-1',
+    role: 'manager',
+    $or: [{ manager: 'director-1' }, { additionalDirectors: 'director-1' }],
+  });
+});
+
+test('manager cannot create team members directly', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'manager-1', role: 'manager' },
+      body: { name: 'New Member', email: 'member@example.com', phone: '9876543210', password: 'secret-password', role: 'sales' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('team lead cannot create users', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'lead-1', role: 'team-lead' },
+      body: { name: 'New Member', email: 'member@example.com', phone: '9876543210', password: 'secret-password', role: 'sales', manager: 'other-lead' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('team lead cannot create another team lead', async () => {
+  const response = res();
+  await createUser(
+    {
+      user: { _id: 'lead-1', role: 'team-lead' },
+      body: { name: 'New Lead', email: 'lead@example.com', phone: '9876543210', password: 'secret-password', role: 'team-lead' },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Only administrators can create users');
+});
+
+test('manager cannot update a member outside their team', async () => {
+  User.findById = async () => ({ _id: 'member-1', role: 'sales', manager: 'other-lead' });
+  User.findOne = async () => null;
+
+  const response = res();
+  await updateUser(
+    { user: { _id: 'manager-1', role: 'manager' }, params: { id: 'member-1' }, body: { name: 'Outside Member' } },
+    response,
+  );
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.error.message, 'Select a team lead from your team');
+});
+
 test('admin cannot create privileged users', async () => {
   const response = res();
   await createUser(
@@ -144,6 +479,28 @@ test('admin cannot create privileged users', async () => {
 
   assert.equal(response.statusCode, 403);
   assert.equal(response.body.error.message, 'Admins can create non-privileged users only');
+});
+
+test('admin can create a director account', async () => {
+  User.create = async (payload) => payload;
+
+  const response = res();
+  await createUser(
+    {
+      user: { role: 'admin' },
+      body: {
+        name: 'New Director',
+        email: 'director@example.com',
+        phone: '9876543210',
+        password: 'secret-password',
+        role: 'director',
+      },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.data.role, 'director');
 });
 
 test('admin cannot read another admin profile', async () => {
@@ -214,4 +571,88 @@ test('user updates ignore fields outside the editable profile allowlist', async 
   );
 
   assert.equal(response.statusCode, 200);
+});
+
+test('assigns an employee to an active team lead with room on their team', async () => {
+  let managerQuery;
+  User.exists = async () => null;
+  User.findOne = async (filter) => {
+    managerQuery = filter;
+    return { _id: filter._id, role: 'team-lead', status: 'active' };
+  };
+  User.countDocuments = async () => 19;
+  User.create = async (payload) => payload;
+
+  const response = res();
+  await createUser(
+    {
+      body: {
+        name: 'Team Member',
+        email: 'member@example.com',
+        phone: '9876543210',
+        password: 'secret-password',
+        role: 'sales',
+        manager: 'team-lead-1',
+      },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.data.manager, 'team-lead-1');
+  assert.equal(managerQuery.role, 'team-lead');
+});
+
+test('requires team leads to report to an active manager', async () => {
+  let managerQuery;
+  User.exists = async () => null;
+  User.findOne = async (filter) => {
+    managerQuery = filter;
+    return { _id: filter._id, role: 'manager', status: 'active' };
+  };
+  User.countDocuments = async () => 1;
+  User.create = async (payload) => payload;
+
+  const response = res();
+  await createUser(
+    {
+      body: {
+        name: 'Team Lead',
+        email: 'lead@example.com',
+        phone: '9876543210',
+        password: 'secret-password',
+        role: 'team-lead',
+        manager: 'manager-1',
+      },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.data.manager, 'manager-1');
+  assert.equal(managerQuery.role, 'manager');
+});
+
+test('prevents a team lead from receiving more than 20 team members', async () => {
+  User.exists = async () => null;
+  User.findOne = async (filter) => ({ _id: filter._id, role: 'team-lead', status: 'active' });
+  User.countDocuments = async () => 20;
+
+  const response = res();
+  await createUser(
+    {
+      body: {
+        name: 'Extra Member',
+        email: 'extra@example.com',
+        phone: '9876543210',
+        password: 'secret-password',
+        role: 'sales',
+        manager: 'team-lead-1',
+      },
+    },
+    response,
+  );
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error.message, 'A team lead can have at most 20 direct reports');
 });

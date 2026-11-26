@@ -6,13 +6,10 @@ React + Express + MongoDB Atlas task-management app for assigning work, tracking
 
 Do not commit user IDs, passwords, Atlas URIs, AWS keys, or auth secrets.
 
-Local and production values must stay in ignored env files:
+Use exactly two ignored environment files for API settings. `VITE_*` values are browser-visible; local builds can read them from these files, while production CI reads `VITE_API_BASE_URL` from a GitHub environment variable.
 
-- Root compose env: `.env`
-- Backend development: `backend/.env.development`
-- Backend production: `backend/.env.production`
-- Frontend development: `frontend/.env.development`
-- Frontend production: `frontend/.env.production`
+- Development: `backend/.env.development`
+- Production: `backend/.env.production`
 
 Required values include Atlas MongoDB, S3, `AUTH_SECRET`, `CORS_ORIGIN`, `VITE_API_BASE_URL`, and `SEED_USER_PASSWORD` when running seed data.
 
@@ -58,23 +55,51 @@ The seed creates roles, users, and starter task records in MongoDB Atlas. Keep s
 
 ## Production Deploy
 
-Provision upload storage:
+GitHub Actions builds backend and frontend images, pushes them to Docker Hub, then connects to Lightsail and pulls those image tags. Each deployment reads the latest GitHub secrets and sends the application settings over SSH. Compose and Docker login use temporary files in `/dev/shm`, which are removed after deployment. Docker stores the resulting environment in the backend container configuration, accessible to users with Docker access.
+
+One-time Lightsail preparation (replace `ubuntu` if the server uses a different deploy user):
 
 ```sh
-cd terraform
-terraform init
-terraform apply
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 || sudo apt-get install -y docker.io docker-compose-plugin
+sudo usermod -aG docker ubuntu
+sudo install -d -m 700 -o "$USER" -g "$USER" /opt/skydecor-task
 ```
 
-Run production containers:
+The workflow sets `NODE_ENV=production`, `PORT=4000` and `TRUST_PROXY=1`. It derives the Nginx domain and certificate path from the GitHub `APP_WEB_URL` secret. That domain must match an existing certificate at `/etc/letsencrypt/live/<domain>/`. `VITE_API_BASE_URL` is browser-visible and is baked into the frontend image during CI.
+
+Before the first deployment, point `taskmanager.skydecor.in` to the Lightsail public IP, open ports 80 and 443 in the Lightsail firewall, and obtain a Let's Encrypt certificate on the server. The standalone command requires port 80 to be free; if another web server already uses it, arrange a maintenance window and stop it first.
 
 ```sh
-docker compose -f docker-compose.prod.yml up -d --build
+sudo apt-get install -y certbot
+sudo mkdir -p /var/www/certbot
+sudo certbot certonly --standalone -d taskmanager.skydecor.in
 ```
 
-Checks:
+After the first deployment, configure renewal to use the running proxy's challenge directory and reload Nginx when a certificate is renewed:
 
 ```sh
-curl http://localhost:4000/health
-curl http://localhost:5173/healthz
+sudo certbot reconfigure --cert-name taskmanager.skydecor.in --webroot -w /var/www/certbot
+sudo sh -c 'printf "#!/bin/sh\ndocker kill --signal HUP skydecor-task-nginx\n" > /etc/letsencrypt/renewal-hooks/deploy/reload-taskmanager.sh'
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-taskmanager.sh
+sudo certbot renew --dry-run
 ```
+
+Ensure the system's Certbot renewal timer is enabled. See [Certbot's webroot documentation](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot).
+
+Create a GitHub **production environment** and configure:
+
+- Variables (or secrets): `DOCKERHUB_USERNAME` and `VITE_API_BASE_URL` (`https://taskmanager.skydecor.in/api`).
+- Secrets: `DOCKERHUB_TOKEN`, `LIGHTSAIL_HOST`, `LIGHTSAIL_USER`, `LIGHTSAIL_APP_DIR` (`/opt/skydecor-task`), `LIGHTSAIL_SSH_KEY`, and `LIGHTSAIL_SSH_KNOWN_HOSTS`.
+- Application secrets required by the deploy: `AUTH_SECRET`, `MONGODB_URI`, `CORS_ORIGIN`, `APP_WEB_URL`, `AWS_REGION`, and `S3_BUCKET`. Set both URLs to `https://taskmanager.skydecor.in`.
+- Additional application secrets when used: `APP_NAME`, `AWS_DEFAULT_REGION`, `S3_UPLOAD_PREFIX`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`. Set all four SMTP identity settings together to enable email.
+
+Generate the known-hosts value from a trusted administrator machine, verify its fingerprint against Lightsail, and save the complete output as `LIGHTSAIL_SSH_KNOWN_HOSTS`:
+
+```sh
+ssh-keyscan -H your-lightsail-host
+```
+
+Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. It runs backend checks, frontend lint/build, builds and pushes both Docker images, uploads the Compose and Nginx configuration, and deploys with `docker compose up --wait`.
+
+To apply changed GitHub secrets, run the workflow again or push to `main`. Editing the local ignored `.env.production` file does not update GitHub secrets.

@@ -24,7 +24,7 @@ const notificationSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'sent', 'delivered', 'read', 'failed', 'cancelled'],
+      enum: ['pending', 'processing', 'sent', 'delivered', 'read', 'failed', 'cancelled'],
       default: 'pending',
     },
     idempotencyKey: {
@@ -33,10 +33,29 @@ const notificationSchema = new mongoose.Schema(
       index: true,
     },
     scheduledFor: Date,
+    deliveryAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lastAttemptAt: Date,
+    nextAttemptAt: Date,
+    sentAt: Date,
+    failedAt: Date,
+    failureCode: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+    },
     readAt: Date,
     metadata: Mixed,
   },
   { timestamps: true },
+);
+
+notificationSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
 );
 
 export const Notification = mongoose.models.Notification || mongoose.model('Notification', notificationSchema);

@@ -1,6 +1,7 @@
 import PasswordFormInput from '@/components/form/PasswordFormInput'
 import TextFormInput from '@/components/form/TextFormInput'
 import { Button } from 'react-bootstrap'
+import { Link } from 'react-router-dom'
 import useSignIn from './useSignIn'
 
 const LoginForm = () => {
@@ -26,12 +27,9 @@ const LoginForm = () => {
       />
 
       <div className="mb-3">
-        <div className="form-check">
-          <input type="checkbox" className="form-check-input" id="checkbox-signin" />
-          <label className="form-check-label" htmlFor="checkbox-signin">
-            Remember me
-          </label>
-        </div>
+        <Link to="/auth/reset-pass" className="text-muted text-decoration-underline">
+          Forgot password?
+        </Link>
       </div>
       <div className="mb-1 text-center d-grid">
         <Button variant="primary" type="submit" disabled={loading}>

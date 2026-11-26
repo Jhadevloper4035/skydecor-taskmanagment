@@ -6,7 +6,7 @@ import * as yup from 'yup'
 import { useNotificationContext } from '@/context/useNotificationContext'
 import { useAuthStore } from '@/store/authStore'
 
-const dashboardPath = (role?: string) => (role === 'superadmin' || role === 'admin' ? '/dashboard/analytics' : '/dashboard/sales')
+const dashboardPath = (role?: string) => (role === 'superadmin' || role === 'admin' ? '/dashboard' : '/dashboard/sales')
 
 const useSignIn = () => {
   const navigate = useNavigate()
@@ -39,7 +39,7 @@ const useSignIn = () => {
 
   const login = handleSubmit(async (values: LoginFormFields) => {
     try {
-      const session = await loginUser(values.identifier, values.password)
+      const session = await loginUser(values.identifier.trim(), values.password.trim())
       redirectUser(session.user.role)
       showNotification({ message: 'Successfully logged in.', variant: 'success' })
     } catch (e) {

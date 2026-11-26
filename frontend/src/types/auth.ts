@@ -3,7 +3,12 @@ export type UserType = {
   email: string
   name: string
   phone?: string
+  designation?: string
   role: string
+  manager?: string
+  additionalDirectors?: string[]
+  reportingTo?: string[]
+  territories?: string[]
   status: 'active' | 'inactive' | 'invited' | 'suspended'
   timezone?: string
   createdAt?: string

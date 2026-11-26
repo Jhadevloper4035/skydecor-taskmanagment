@@ -1,7 +1,7 @@
 import { RateLimit } from '../models/rate-limit.model.js';
 
 function clientKey(req, scope) {
-  const identifier = String(req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
+  const identifier = String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
   return `${scope}:${req.ip}:${identifier}`;
 }
 

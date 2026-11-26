@@ -6,11 +6,12 @@ type DeleteConfirmModalProps = {
   itemName?: string
   message?: string
   confirming?: boolean
+  confirmLabel?: string
   onCancel: () => void
   onConfirm: () => void
 }
 
-const DeleteConfirmModal = ({ show, title, itemName, message, confirming, onCancel, onConfirm }: DeleteConfirmModalProps) => (
+const DeleteConfirmModal = ({ show, title, itemName, message, confirming, confirmLabel, onCancel, onConfirm }: DeleteConfirmModalProps) => (
   <Modal show={show} onHide={onCancel} centered backdrop="static" keyboard={!confirming}>
     <Modal.Header closeButton={!confirming}>
       <Modal.Title>{title}</Modal.Title>
@@ -26,7 +27,7 @@ const DeleteConfirmModal = ({ show, title, itemName, message, confirming, onCanc
         Cancel
       </Button>
       <Button variant="danger" type="button" disabled={confirming} onClick={onConfirm}>
-        {confirming ? 'Deleting...' : 'Delete permanently'}
+        {confirming ? 'Deleting...' : confirmLabel || 'Delete permanently'}
       </Button>
     </Modal.Footer>
   </Modal>

@@ -5,8 +5,9 @@ import { useAuthContext } from '@/context/useAuthContext'
 import { appRoutes, authRoutes } from '@/routes/index'
 import AdminLayout from '@/layouts/AdminLayout'
 
-const dashboardPath = (role?: string) => (role === 'superadmin' || role === 'admin' ? '/dashboard/analytics' : '/dashboard/sales')
-const publicPaths = ['/auth/sign-in', '/auth/setup-superadmin']
+const dashboardPath = (role?: string) => (role === 'superadmin' || role === 'admin' ? '/dashboard' : '/dashboard/sales')
+const publicPaths = ['/auth/sign-in', '/auth/setup-superadmin', '/auth/reset-pass', '/auth/reset-pass-2']
+const passwordResetPaths = ['/auth/reset-pass', '/auth/reset-pass-2']
 
 const AppRouter = (props: RouteProps) => {
   const { isAuthenticated, loading, user } = useAuthContext()
@@ -20,7 +21,7 @@ const AppRouter = (props: RouteProps) => {
         <Route
           key={idx + route.name}
           path={route.path}
-          element={isAuthenticated ? <Navigate to={dashboardPath(user?.role)} replace /> : <AuthLayout {...props}>{route.element}</AuthLayout>}
+          element={isAuthenticated && !passwordResetPaths.includes(route.path || '') ? <Navigate to={dashboardPath(user?.role)} replace /> : <AuthLayout {...props}>{route.element}</AuthLayout>}
         />
       ))}
 

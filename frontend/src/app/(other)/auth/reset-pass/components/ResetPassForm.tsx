@@ -1,25 +1,91 @@
-import TextFormInput from '@/components/form/TextFormInput'
-import { yupResolver } from '@hookform/resolvers/yup'
-import { Button } from 'react-bootstrap'
-import { useForm } from 'react-hook-form'
-import * as yup from 'yup'
+import { type FormEvent, useState } from 'react'
+import { Alert, Button, Form } from 'react-bootstrap'
+import { useSearchParams } from 'react-router-dom'
+
+import { apiFetch } from '@/helpers/api'
+import { useAuthStore } from '@/store/authStore'
+
 const ResetPassForm = () => {
-  const resetPasswordSchema = yup.object({
-    email: yup.string().email('Please enter a valid email').required('please enter your email'),
-  })
-  const { control, handleSubmit } = useForm({
-    resolver: yupResolver(resetPasswordSchema),
-  })
+  const [searchParams] = useSearchParams()
+  const [email, setEmail] = useState(() => searchParams.get('email') || '')
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [codeSent, setCodeSent] = useState(false)
+  const [complete, setComplete] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const requestCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      await apiFetch('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email }) })
+      setCodeSent(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to send the reset code')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const changePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (password !== confirmPassword) {
+      setError('Passwords do not match')
+      return
+    }
+    setLoading(true)
+    setError('')
+    try {
+      await apiFetch('/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ email, code, password }) })
+      useAuthStore.getState().clearSession()
+      setComplete(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to change password')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  if (complete) return <Alert variant="success" className="mb-0">Password changed. You can now sign in with your new password.</Alert>
 
   return (
-    <form className="authentication-form" onSubmit={handleSubmit(() => {})}>
-      <TextFormInput control={control} name="email" containerClassName="mb-3" label="Email" id="email-id" placeholder="Enter your email" />
-      <div className="mb-1 text-center d-grid">
-        <Button variant="primary" type="submit">
-          Reset Password
-        </Button>
-      </div>
-    </form>
+    <>
+      {error && <Alert variant="danger">{error}</Alert>}
+      {!codeSent ? (
+        <form className="authentication-form" onSubmit={requestCode}>
+          <Form.Group className="mb-3" controlId="email-id">
+            <Form.Label>Email</Form.Label>
+            <Form.Control required type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Enter your email" autoComplete="email" />
+          </Form.Group>
+          <div className="mb-1 text-center d-grid">
+            <Button variant="primary" type="submit" disabled={loading}>{loading ? 'Sending…' : 'Send verification code'}</Button>
+          </div>
+        </form>
+      ) : (
+        <form className="authentication-form" onSubmit={changePassword}>
+          <Alert variant="info">Enter the six-digit verification code sent to {email}.</Alert>
+          <Form.Group className="mb-3" controlId="reset-code">
+            <Form.Label>Verification code</Form.Label>
+            <Form.Control required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} autoComplete="one-time-code" />
+          </Form.Group>
+          <Form.Group className="mb-3" controlId="new-password">
+            <Form.Label>New password</Form.Label>
+            <Form.Control required type="password" minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+          </Form.Group>
+          <Form.Group className="mb-3" controlId="confirm-password">
+            <Form.Label>Confirm new password</Form.Label>
+            <Form.Control required type="password" minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" />
+          </Form.Group>
+          <div className="d-grid gap-2">
+            <Button variant="primary" type="submit" disabled={loading}>{loading ? 'Changing…' : 'Change password'}</Button>
+            <Button variant="link" type="button" disabled={loading} onClick={() => { setCodeSent(false); setError('') }}>Send a new code</Button>
+          </div>
+        </form>
+      )}
+    </>
   )
 }
 

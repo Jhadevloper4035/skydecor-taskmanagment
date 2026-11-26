@@ -32,7 +32,7 @@ const ResetPassword = () => {
                 />
                 <h2 className="fw-bold text-center fs-18">Reset Password</h2>
                 <p className="text-muted text-center mt-1 mb-4">
-                  Enter your email address and we&apos;ll send you an email with instructions to reset your password.
+                  Verify your email with a one-time code to choose a new password.
                 </p>
                 <Row className="justify-content-center">
                   <Col xs={12} md={8}>

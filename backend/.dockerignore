@@ -3,3 +3,5 @@ coverage
 npm-debug.log
 .env
 .env.*
+# Local staff roster used only by the one-off import script.
+data/organization-users.json

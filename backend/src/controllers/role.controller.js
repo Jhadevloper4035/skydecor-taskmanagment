@@ -1,4 +1,5 @@
 import { Role, ensureDefaultRoles } from '../models/role.model.js';
+import { User } from '../models/user.model.js';
 
 const PRIVILEGED_ROLES = ['superadmin', 'admin'];
 
@@ -31,4 +32,29 @@ export async function createRole(req, res) {
   if (role) return res.json({ data: role });
 
   return res.status(201).json({ data: await Role.create({ name, label }) });
+}
+
+export async function updateRole(req, res) {
+  const role = await Role.findById(req.params.id);
+  if (!role) return res.status(404).json({ error: { message: 'Account type not found' } });
+  if (role.system) return res.status(403).json({ error: { message: 'Built-in account types cannot be changed' } });
+
+  const label = String(req.body.label || '').trim();
+  if (!label) return res.status(400).json({ error: { message: 'Account type name is required' } });
+
+  role.label = label;
+  await role.save();
+  return res.json({ data: role });
+}
+
+export async function deleteRole(req, res) {
+  const role = await Role.findById(req.params.id);
+  if (!role) return res.status(404).json({ error: { message: 'Account type not found' } });
+  if (role.system) return res.status(403).json({ error: { message: 'Built-in account types cannot be deleted' } });
+  if (await User.exists({ role: role.name })) {
+    return res.status(409).json({ error: { message: 'Reassign users before deleting this account type' } });
+  }
+
+  await role.deleteOne();
+  return res.status(204).end();
 }

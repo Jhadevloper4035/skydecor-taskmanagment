@@ -1,14 +1,8 @@
 services:
   backend:
-    image: skydecor-task-backend-prod
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: prod
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the Docker Hub backend image tag}
     env_file:
-      - ./backend/.env.production
-    ports:
-      - "4000:4000"
+      - ${RUNTIME_ENV_FILE:-./backend/.env.production}
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -21,15 +15,7 @@ services:
       start_period: 30s
 
   frontend:
-    image: skydecor-task-frontend-prod
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      target: prod
-      args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:?Set VITE_API_BASE_URL for the browser API endpoint, such as https://crm.absteras.com/api}
-    ports:
-      - "5173:8080"
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to the Docker Hub frontend image tag}
     depends_on:
       backend:
         condition: service_healthy
@@ -40,3 +26,23 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: skydecor-task-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to the certificate domain}
+      NGINX_ENVSUBST_FILTER: ^DOMAIN$
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

@@ -1,5 +1,6 @@
 import { Todo, TODO_PRIORITIES, TODO_STATUSES } from '../models/todo.model.js';
 import { User } from '../models/user.model.js';
+import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
 const ADMIN_ROLES = ['superadmin', 'admin'];
 
@@ -19,9 +20,23 @@ function populateTodo(todo) {
   ]);
 }
 
+function cleanAttachments(attachments) {
+  return (Array.isArray(attachments) ? attachments : [])
+    .map(trustedAttachment)
+    .filter(Boolean)
+    .slice(0, 10);
+}
+
+async function todoResponse(todo) {
+  const data = typeof todo.toObject === 'function' ? todo.toObject() : todo;
+  data.attachments = await signAttachmentUrls(data.attachments || []);
+  return data;
+}
+
 function patchTodo(todo, patch, actorId) {
   if (patch.title !== undefined) todo.title = patch.title;
   if (patch.dueDate !== undefined) todo.dueDate = patch.dueDate ? new Date(patch.dueDate) : undefined;
+  if (patch.attachments !== undefined) todo.attachments = cleanAttachments(patch.attachments);
   if (TODO_PRIORITIES.includes(patch.priority)) todo.priority = patch.priority;
   if (TODO_STATUSES.includes(patch.status)) {
     todo.status = patch.status;
@@ -38,7 +53,7 @@ export async function listTodos(req, res) {
     .sort({ dueDate: 1, createdAt: -1 })
     .limit(100);
 
-  res.json({ data: todos });
+  res.json({ data: await Promise.all(todos.map(todoResponse)) });
 }
 
 export async function listTodoAssignees(req, res) {
@@ -65,6 +80,7 @@ export async function createTodo(req, res) {
   const todo = new Todo({
     title: req.body.title,
     dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
+    attachments: cleanAttachments(req.body.attachments),
     status: TODO_STATUSES.includes(req.body.status) ? req.body.status : 'Pending',
     priority: TODO_PRIORITIES.includes(req.body.priority) ? req.body.priority : 'Medium',
     assignedTo: assignee._id,
@@ -77,7 +93,7 @@ export async function createTodo(req, res) {
 
   await todo.save();
   await populateTodo(todo);
-  return res.status(201).json({ data: todo });
+  return res.status(201).json({ data: await todoResponse(todo) });
 }
 
 export async function updateTodo(req, res) {
@@ -102,7 +118,7 @@ export async function updateTodo(req, res) {
   patchTodo(todo, req.body, req.user._id);
   await todo.save();
   await populateTodo(todo);
-  return res.json({ data: todo });
+  return res.json({ data: await todoResponse(todo) });
 }
 
 export async function deleteTodo(req, res) {

@@ -1,16 +1,85 @@
 import { Task, TASK_PRIORITIES, TASK_STATUSES } from '../models/task.model.js';
+import { Milestone } from '../models/milestone.model.js';
+import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
+import { AuditLog } from '../models/audit-log.model.js';
+import { descendantIds, directReports } from '../services/hierarchy.service.js';
+import { recordAudit } from '../services/audit.service.js';
 import { notifyUsers } from '../services/notification.service.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const ADMIN_ROLES = ['superadmin', 'admin'];
+const TASK_MANAGEMENT_ADMIN_ROLES = ['superadmin'];
+const TASK_MONITORING_ROLES = ['superadmin', 'admin'];
+const TASK_ASSIGNER_ROLES = [...TASK_MANAGEMENT_ADMIN_ROLES, 'director', 'manager', 'team-lead'];
+const LEADERBOARD_LEVELS = {
+  manager: { roles: ['manager'] },
+  'team-lead': { roles: ['team-lead'] },
+  individual: { excludedRoles: ['superadmin', 'admin', 'director', 'manager', 'team-lead'] },
+};
 
-function canManageTasks(user) {
-  return ADMIN_ROLES.includes(user.role);
+function canManageAllTasks(user) {
+  return TASK_MANAGEMENT_ADMIN_ROLES.includes(user.role);
 }
 
-function taskQueryFor(user, extra = {}) {
-  return canManageTasks(user) ? extra : { ...extra, assignee: user._id };
+function canMonitorAllTasks(user) {
+  return TASK_MONITORING_ROLES.includes(user.role);
+}
+
+function isMonitoringOnlyAdmin(user) {
+  return user?.role === 'admin';
+}
+
+function canAssignTasks(user) {
+  return TASK_ASSIGNER_ROLES.includes(user.role);
+}
+
+function canAssignToRole(user, assigneeRole) {
+  if (canManageAllTasks(user)) return assigneeRole !== 'superadmin';
+  if (user.role === 'director') return assigneeRole === 'manager';
+  if (user.role === 'manager') return assigneeRole === 'team-lead';
+  if (user.role === 'team-lead') return !['superadmin', 'admin', 'director', 'manager', 'team-lead'].includes(assigneeRole);
+  return false;
+}
+
+function canApproveTask(user, task) {
+  return userId(user) === userId(task.accountableOwner);
+}
+
+function canSubmitTaskForReview(user, task) {
+  return userId(user) === userId(task.assignee);
+}
+
+function monthRange(value) {
+  const month = String(value || '').trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
+  const [year, monthNumber] = month.split('-').map(Number);
+  return {
+    month,
+    start: new Date(Date.UTC(year, monthNumber - 1, 1)),
+    end: new Date(Date.UTC(year, monthNumber, 1)),
+  };
+}
+
+async function taskQueryFor(user, extra = {}) {
+  if (canMonitorAllTasks(user)) return extra;
+  const visibleUserIds = await descendantIds(user._id);
+  const visibility = [
+    { assignee: { $in: visibleUserIds } },
+    { createdBy: { $in: visibleUserIds } },
+    { accountableOwner: user._id },
+    { collaborators: user._id },
+    { accessUsers: user._id },
+  ];
+  if (canAssignTasks(user)) {
+    visibility.push(
+      { assignments: { $elemMatch: { assignee: user._id } } },
+      { assignments: { $elemMatch: { previousAssignee: user._id } } },
+    );
+  }
+  return {
+    ...extra,
+    $or: visibility,
+  };
 }
 
 function cleanLabels(labels) {
@@ -26,6 +95,69 @@ function cleanAttachments(attachments) {
     .filter(Boolean)
     .slice(0, 10)
     .map(({ key, contentType, originalName, size, checksum }) => ({ key, contentType, originalName, size, checksum }));
+}
+
+function cleanUserIds(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  return [...new Set(value.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 20);
+}
+
+function userId(user) {
+  return String(user?._id || user || '');
+}
+
+function userLabel(user) {
+  const name = user?.name || 'Unknown user';
+  const role = user?.role?.split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
+  return role ? `${name} (${role})` : name;
+}
+
+function addActivity(task, type, actor, details) {
+  task.activity ||= [];
+  task.activity.push({ type, actor, details });
+}
+
+function addAssignment(task, action, assignee, actor, previousAssignee, reason) {
+  task.assignments ||= [];
+  task.assignments.push({ action, assignee, actor, previousAssignee, reason });
+}
+
+function isReadOnlyTaskUser(user, task) {
+  const isParticipant = [task.assignee, task.accountableOwner, ...(task.collaborators || [])].some((person) => userId(person) === userId(user));
+  return !isParticipant && !canAssignTasks(user) && (task.accessUsers || []).some((person) => userId(person) === userId(user));
+}
+
+function canUpdateTask(user, task) {
+  if (isMonitoringOnlyAdmin(user)) return false;
+  if (canManageAllTasks(user)) return true;
+  return [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
+    .some((person) => userId(person) === userId(user));
+}
+
+function canEditTaskDetails(user, task) {
+  if (isMonitoringOnlyAdmin(user)) return false;
+  return canManageAllTasks(user) || [task.createdBy, task.accountableOwner]
+    .some((person) => userId(person) === userId(user));
+}
+
+function latestPendingSubmission(task) {
+  return [...(task.reviewSubmissions || [])].reverse().find((submission) => !submission.decision || submission.decision === 'pending');
+}
+
+function submissionForDecision(task) {
+  const existing = latestPendingSubmission(task);
+  if (existing) return existing;
+
+  task.reviewSubmissions ||= [];
+  task.reviewSubmissions.push({
+    description: 'Submitted for approval.',
+    attachments: [],
+    submittedBy: task.submittedForReviewBy || task.assignee,
+    submittedAt: task.submittedForReviewAt || new Date(),
+    decision: 'pending',
+  });
+  return task.reviewSubmissions.at(-1);
 }
 
 function patchTask(task, body, actorId) {
@@ -50,15 +182,41 @@ function patchTask(task, body, actorId) {
 
 function populateTask(task) {
   return task.populate([
-    { path: 'assignee', select: 'name email role status' },
+    {
+      path: 'assignee',
+      select: 'name email role status manager',
+      populate: {
+        path: 'manager',
+        select: 'name email role status manager',
+        populate: { path: 'manager', select: 'name email role status' },
+      },
+    },
     { path: 'createdBy', select: 'name email role status' },
+    { path: 'accountableOwner', select: 'name email role status' },
+    { path: 'collaborators', select: 'name email role status' },
+    { path: 'accessUsers', select: 'name email role status' },
+    { path: 'department', select: 'name code manager' },
+    { path: 'project', select: 'name code department owner members' },
+    { path: 'milestone', select: 'name dueDate status project' },
+    { path: 'parentTask', select: 'ticketNumber title status assignee accountableOwner' },
     { path: 'completedBy', select: 'name email role status' },
+    { path: 'submittedForReviewBy', select: 'name email role status' },
+    { path: 'reviewSubmissions.submittedBy', select: 'name email role status' },
+    { path: 'reviewSubmissions.decidedBy', select: 'name email role status' },
+    { path: 'reviewRejections.rejectedBy', select: 'name email role status' },
+    { path: 'approvedBy', select: 'name email role status' },
     { path: 'notes.createdBy', select: 'name email role status' },
+    { path: 'assignments.assignee', select: 'name email role status' },
+    { path: 'assignments.previousAssignee', select: 'name email role status' },
+    { path: 'assignments.actor', select: 'name email role status' },
+    { path: 'activity.actor', select: 'name email role status' },
   ]);
 }
 
 async function taskData(task) {
   const data = typeof task.toObject === 'function' ? task.toObject() : task;
+  // Older records predate accountableOwner; their assignee remains accountable.
+  data.accountableOwner ||= data.assignee;
   data.attachments = await signAttachmentUrls(data.attachments || []);
   data.notes = await Promise.all(
     (data.notes || []).map(async (note) => ({
@@ -66,11 +224,83 @@ async function taskData(task) {
       attachments: await signAttachmentUrls(note.attachments || []),
     })),
   );
+  data.reviewSubmissions = await Promise.all(
+    (data.reviewSubmissions || []).map(async (submission) => ({
+      ...submission,
+      attachments: await signAttachmentUrls(submission.attachments || []),
+    })),
+  );
+
+  // Older declines were recorded separately; pair each with its most recent unanswered submission for display.
+  for (const rejection of [...(data.reviewRejections || [])].sort((a, b) => new Date(a.rejectedAt) - new Date(b.rejectedAt))) {
+    const rejectedAt = new Date(rejection.rejectedAt).getTime();
+    if (!Number.isFinite(rejectedAt)) continue;
+    const submission = [...data.reviewSubmissions].reverse().find((item) => {
+      const submittedAt = new Date(item.submittedAt).getTime();
+      return (!item.decision || item.decision === 'pending') && Number.isFinite(submittedAt) && submittedAt <= rejectedAt;
+    });
+    if (!submission) continue;
+    submission.decision = 'declined';
+    submission.decisionComment = rejection.comment;
+    submission.decidedBy = rejection.rejectedBy;
+    submission.decidedAt = rejection.rejectedAt;
+  }
   return data;
 }
 
-async function findAssignee(id) {
-  return User.findOne({ _id: id, status: 'active', role: { $ne: 'superadmin' } });
+async function findAssignee(user, id) {
+  if (canManageAllTasks(user)) return User.findOne({ _id: id, status: 'active', role: { $ne: 'superadmin' } });
+  const reports = await directReports(user._id, 'name email role status manager reportingTo');
+  return reports.find((report) => userId(report) === String(id) && canAssignToRole(user, report.role)) || null;
+}
+
+async function findCollaborators(user, value, assigneeId) {
+  const ids = cleanUserIds(value);
+  if (ids === undefined) return undefined;
+  if (!ids) return null;
+
+  const collaborators = [];
+  for (const id of ids) {
+    const collaborator = await findAssignee(user, id);
+    if (!collaborator) return null;
+    if (userId(collaborator) !== userId(assigneeId)) collaborators.push(collaborator._id);
+  }
+  return collaborators;
+}
+
+async function findTaskProject(user, id) {
+  if (!id) return null;
+  const project = await Project.findOne({ _id: id, status: 'active' });
+  if (!project) return null;
+  if (canManageAllTasks(user) || userId(project.owner) === userId(user) || (project.members || []).some((member) => userId(member) === userId(user))) return project;
+  return null;
+}
+
+async function applyTaskStructure(task, body, user) {
+  if (body.project === undefined && body.milestone === undefined) return '';
+  if (body.project !== undefined) {
+    if (!body.project) {
+      task.project = undefined;
+      task.department = undefined;
+      task.milestone = undefined;
+      return '';
+    }
+    const project = await findTaskProject(user, body.project);
+    if (!project) return 'Select an active project you can access';
+    task.project = project._id;
+    task.department = project.department;
+    if (body.milestone === undefined) task.milestone = undefined;
+  }
+  if (body.milestone === undefined) return '';
+  if (!body.milestone) {
+    task.milestone = undefined;
+    return '';
+  }
+  if (!task.project) return 'Select a project before selecting a milestone';
+  const milestone = await Milestone.findOne({ _id: body.milestone, project: task.project, status: { $ne: 'cancelled' } });
+  if (!milestone) return 'Select an active milestone for this project';
+  task.milestone = milestone._id;
+  return '';
 }
 
 function notificationMetadata(type, taskId, actor) {
@@ -82,40 +312,176 @@ function notificationMetadata(type, taskId, actor) {
   };
 }
 
-export async function listTaskAssignees(req, res) {
-  if (!canManageTasks(req.user)) {
-    return res.status(403).json({ error: { message: 'Forbidden' } });
+export async function taskNoteRecipientIds(task, actorId) {
+  const recipientIds = new Set(
+    [
+      task.assignee,
+      task.createdBy,
+      task.accountableOwner,
+      ...(task.collaborators || []),
+      ...(task.accessUsers || []),
+    ]
+      .map(userId)
+      .filter(Boolean),
+  );
+  const visited = new Set();
+  let frontier = [...recipientIds];
+  const userFields = '_id manager additionalDirectors reportingTo';
+
+  while (frontier.length && visited.size < 1000) {
+    const currentIds = frontier.filter((id) => !visited.has(id)).slice(0, 1000 - visited.size);
+    currentIds.forEach((id) => visited.add(id));
+    if (!currentIds.length) break;
+
+    const users = await User.find({ _id: { $in: currentIds }, status: 'active' })
+      .select(userFields)
+      .limit(1000);
+    const parentIds = [
+      ...new Set(
+        users.flatMap((user) => {
+          const reportingTo = user.reportingTo?.length
+            ? user.reportingTo
+            : [user.manager, ...(user.additionalDirectors || [])];
+          return reportingTo.map(userId).filter(Boolean);
+        }),
+      ),
+    ].filter((id) => !visited.has(id) && !recipientIds.has(id));
+
+    if (!parentIds.length) break;
+    const parents = await User.find({ _id: { $in: parentIds }, status: 'active' })
+      .select(userFields)
+      .limit(1000);
+    parents.forEach((parent) => recipientIds.add(userId(parent)));
+    frontier = parents.map(userId);
   }
 
-  const users = await User.find({ status: 'active', role: { $ne: 'superadmin' } }).select('name email role status').sort({ name: 1 }).limit(1000);
+  recipientIds.delete(userId(actorId));
+  return [...recipientIds];
+}
+
+async function notifyTaskStatusChange(task, actor, previousStatus) {
+  const recipients = await taskNoteRecipientIds(task, actor._id);
+  await notifyUsers(recipients, {
+    title: `Task status changed: ${task.ticketNumber || task._id}`,
+    body: `${task.title} changed from ${previousStatus} to ${task.status}`,
+    metadata: {
+      ...notificationMetadata('task.status', task._id, actor),
+      previousStatus,
+      status: task.status,
+    },
+  });
+}
+
+export async function listTaskAssignees(req, res) {
+  if (!canAssignTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  let users;
+  if (canManageAllTasks(req.user)) {
+    users = await User.find({ status: 'active', role: { $ne: 'superadmin' } }).select('name email role status manager reportingTo').sort({ name: 1 }).limit(1000);
+  } else {
+    const reports = await directReports(req.user._id, 'name email role status manager reportingTo');
+    users = reports
+      .filter((report) => canAssignToRole(req.user, report.role))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }
   return res.json({ data: users });
 }
 
 export async function listTasks(req, res) {
   const extra = req.query.status ? { status: req.query.status } : {};
+  if (req.query.createdBy === 'me') extra.createdBy = req.user._id;
+  if (req.query.assignedTo === 'me') {
+    extra.assignee = req.user._id;
+  }
   if (req.query.deadline === 'exceeded') {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     extra.status = { $ne: 'Done' };
     extra.dueDate = { $lt: today };
   }
-  if (canManageTasks(req.user) && req.query.group) {
+  if (canMonitorAllTasks(req.user) && req.query.group) {
     const users = await User.find({ status: 'active', role: req.query.group }).select('_id').limit(1000);
     extra.assignee = { $in: users.map((user) => user._id) };
   }
 
-  const tasks = await Task.find(taskQueryFor(req.user, extra))
-    .populate('assignee', 'name email role status')
+  const tasks = await Task.find(await taskQueryFor(req.user, extra))
+    .populate({
+      path: 'assignee',
+      select: 'name email role status manager',
+      populate: {
+        path: 'manager',
+        select: 'name email role status manager',
+        populate: { path: 'manager', select: 'name email role status' },
+      },
+    })
+    .populate('accountableOwner', 'name email role status')
     .populate('createdBy', 'name email role status')
+    .populate('collaborators', 'name email role status')
     .populate('completedBy', 'name email role status')
+    .populate('department project milestone', 'name code dueDate status')
     .sort({ dueDate: 1, createdAt: -1 })
-    .limit(100);
+    .limit(req.user.role === 'director' ? 1000 : 100);
 
   return res.json({ data: await Promise.all(tasks.map(taskData)) });
 }
 
+export async function listReviewQueue(req, res) {
+  const tasks = await Task.find({ status: 'Review', accountableOwner: req.user._id })
+    .populate('assignee accountableOwner submittedForReviewBy', 'name email role')
+    .sort({ submittedForReviewAt: 1 })
+    .limit(100);
+  return res.json({ data: await Promise.all(tasks.map(taskData)) });
+}
+
+export async function listTaskLeaderboard(req, res) {
+  const range = monthRange(req.query.month);
+  if (!range) return res.status(400).json({ error: { message: 'Select a valid month' } });
+  const level = String(req.query.level || 'individual').trim();
+  const levelConfig = LEADERBOARD_LEVELS[level];
+  if (!levelConfig) return res.status(400).json({ error: { message: 'Select a valid leaderboard level' } });
+
+  const userFilter = {
+    status: 'active',
+    ...(levelConfig.roles ? { role: { $in: levelConfig.roles } } : { role: { $nin: levelConfig.excludedRoles } }),
+  };
+
+  const [users, tasks] = await Promise.all([
+    User.find(userFilter).select('_id name role').sort({ name: 1 }).limit(1000),
+    Task.find({ createdAt: { $gte: range.start, $lt: range.end } }).select('assignee status dueDate completedAt').limit(5000).lean(),
+  ]);
+  const now = new Date();
+  const entries = users.map((user) => ({
+    user: { _id: user._id, name: user.name, role: user.role },
+    assigned: 0,
+    completed: 0,
+    onTime: 0,
+    delayed: 0,
+  }));
+  const entriesByUserId = new Map(entries.map((entry) => [userId(entry.user), entry]));
+
+  tasks.forEach((task) => {
+    const entry = entriesByUserId.get(userId(task.assignee));
+    if (!entry) return;
+    entry.assigned += 1;
+    if (task.status === 'Done') {
+      entry.completed += 1;
+      if (task.dueDate && task.completedAt) {
+        if (task.completedAt <= task.dueDate) entry.onTime += 1;
+        else entry.delayed += 1;
+      }
+    } else if (task.dueDate && task.dueDate < now) {
+      entry.delayed += 1;
+    }
+  });
+
+  const data = entries
+    .sort((a, b) => b.onTime - a.onTime || b.completed - a.completed || a.delayed - b.delayed || a.user.name.localeCompare(b.user.name))
+    .map((entry, index) => ({ rank: index + 1, ...entry }));
+
+  return res.json({ data, meta: { month: range.month, level } });
+}
+
 export async function getTask(req, res) {
-  const task = await Task.findOne(taskQueryFor(req.user, { _id: req.params.id }));
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
   }
@@ -124,96 +490,393 @@ export async function getTask(req, res) {
   return res.json({ data: await taskData(task) });
 }
 
+export async function listTaskChildren(req, res) {
+  const tasks = await Task.find(await taskQueryFor(req.user, { parentTask: req.params.id }))
+    .populate('assignee accountableOwner', 'name email role status')
+    .sort({ dueDate: 1, createdAt: 1 })
+    .limit(100);
+  return res.json({ data: await Promise.all(tasks.map(taskData)) });
+}
+
 export async function createTask(req, res) {
-  if (!canManageTasks(req.user)) {
+  if (!canAssignTasks(req.user)) {
     return res.status(403).json({ error: { message: 'Forbidden' } });
   }
 
   if (!req.body.title?.trim()) {
     return res.status(400).json({ error: { message: 'Task title is required' } });
   }
-
-  const assignee = await findAssignee(req.body.assignee);
-  if (!assignee) {
-    return res.status(400).json({ error: { message: 'Assign task to an active non-superadmin user' } });
+  if (req.body.status !== undefined && !TASK_STATUSES.includes(req.body.status)) {
+    return res.status(400).json({ error: { message: 'Select a valid task status' } });
+  }
+  if (req.body.status === 'Done') {
+    return res.status(400).json({ error: { message: 'New tasks must be approved after review before completion' } });
   }
 
-  const task = new Task({ createdBy: req.user._id, assignee: assignee._id });
+  const assignee = await findAssignee(req.user, req.body.assignee);
+  if (!assignee) {
+    return res.status(400).json({ error: { message: 'Select an active user from your team' } });
+  }
+
+  const collaborators = await findCollaborators(req.user, req.body.collaborators, assignee._id);
+  if (collaborators === null) {
+    return res.status(400).json({ error: { message: 'Select active collaborators from your team' } });
+  }
+
+  const task = new Task({
+    createdBy: req.user._id,
+    assignee: assignee._id,
+    accountableOwner: req.user._id,
+    collaborators: collaborators || [],
+  });
+  const structureError = await applyTaskStructure(task, req.body, req.user);
+  if (structureError) return res.status(400).json({ error: { message: structureError } });
+  const accessUsers = await findCollaborators(req.user, req.body.accessUsers, assignee._id);
+  if (accessUsers === null) return res.status(400).json({ error: { message: 'Select active access users from your team' } });
+  task.accessUsers = accessUsers || [];
   patchTask(task, req.body, req.user._id);
+  addAssignment(task, 'assigned', assignee._id, req.user._id, undefined, String(req.body.assignmentReason || '').trim());
+  addActivity(task, 'created', req.user._id, 'Task created and assigned');
   await task.save();
+  await recordAudit('task', task._id, 'created', req.user._id, 'Task created');
   await populateTask(task);
   await notifyUsers([task.assignee], {
     title: `Task assigned: ${task.ticketNumber}`,
-    body: task.title,
+    body: `${req.user.name || 'A task owner'} assigned you "${task.title}".`,
     metadata: notificationMetadata('task.created', task._id, req.user),
   });
   return res.status(201).json({ data: await taskData(task) });
 }
 
 export async function updateTask(req, res) {
-  const task = await Task.findOne(taskQueryFor(req.user, { _id: req.params.id }));
+  if (isMonitoringOnlyAdmin(req.user)) {
+    return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
+  }
+
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
   }
+  if (!canUpdateTask(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only task participants can update this task' } });
+  }
+  const hasTaskDetailChanges = Object.keys(req.body).some((field) => !['status', 'assignee', 'assignmentReason'].includes(field));
+  if (hasTaskDetailChanges && !canEditTaskDetails(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only the assigned user can update task details' } });
+  }
+  if (task.status === 'Done') {
+    return res.status(409).json({ error: { message: 'Completed tasks cannot be edited' } });
+  }
+  if (isReadOnlyTaskUser(req.user, task)) return res.status(403).json({ error: { message: 'This task was shared with you as read-only' } });
+
+  task.accountableOwner ||= task.assignee;
+  const previousAssignee = task.assignee;
+  const previousStatus = task.status;
+
+  if (req.body.priority !== undefined || req.body.dueDate !== undefined) {
+    return res.status(403).json({ error: { message: 'Deadline and priority cannot be changed after task creation' } });
+  }
+
+  if (req.body.status !== undefined && !TASK_STATUSES.includes(req.body.status)) {
+    return res.status(400).json({ error: { message: 'Select a valid task status' } });
+  }
+  if (req.body.status === 'Review') {
+    return res.status(400).json({ error: { message: 'Use the submission form to provide review details and attachments' } });
+  }
+  if (req.body.status !== undefined && !['Review', 'Done'].includes(req.body.status) && !canEditTaskDetails(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only the assigned user can change task status' } });
+  }
+  if (req.body.status === 'Review' && !canSubmitTaskForReview(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only the assigned user can submit work for task-owner approval' } });
+  }
+  if (req.body.status === 'Done') {
+    if (previousStatus !== 'Review') {
+      return res.status(409).json({ error: { message: 'Submit the task for review before approval' } });
+    }
+    if (!canApproveTask(req.user, task)) {
+      return res.status(403).json({ error: { message: 'Only the accountable task owner can approve completion' } });
+    }
+    const approvalComment = String(req.body.approvalComment || '').trim();
+    if (approvalComment.length > 2000) return res.status(400).json({ error: { message: 'Approval message is too long' } });
+    const submission = submissionForDecision(task);
+    if (submission) {
+      submission.decision = 'approved';
+      submission.decisionComment = approvalComment;
+      submission.decidedBy = req.user._id;
+      submission.decidedAt = new Date();
+    }
+  }
 
   if (req.body.assignee !== undefined) {
-    if (!canManageTasks(req.user)) {
+    if (!canAssignTasks(req.user)) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
 
-    const assignee = await findAssignee(req.body.assignee);
-    if (!assignee) {
-      return res.status(400).json({ error: { message: 'Assign task to an active non-superadmin user' } });
+    if (userId(task.assignee) !== String(req.body.assignee)) {
+      const assignee = await findAssignee(req.user, req.body.assignee);
+      if (!assignee) {
+        return res.status(400).json({ error: { message: 'Select an active user from your team' } });
+      }
+      task.assignee = assignee._id;
+      addAssignment(task, 'reassigned', assignee._id, req.user._id, previousAssignee, String(req.body.assignmentReason || '').trim());
+      addActivity(task, 'reassigned', req.user._id, 'Task reassigned');
     }
-    task.assignee = assignee._id;
   }
 
+  if (req.body.collaborators !== undefined) {
+    const collaborators = await findCollaborators(req.user, req.body.collaborators, task.assignee);
+    if (collaborators === null) {
+      return res.status(400).json({ error: { message: 'Select active collaborators from your team' } });
+    }
+    task.collaborators = collaborators;
+    addActivity(task, 'collaborators-changed', req.user._id, 'Collaborators updated');
+  }
+  if (req.body.accessUsers !== undefined) {
+    if (!canAssignTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
+    const accessUsers = await findCollaborators(req.user, req.body.accessUsers, task.assignee);
+    if (accessUsers === null) return res.status(400).json({ error: { message: 'Select active access users from your team' } });
+    task.accessUsers = accessUsers;
+    addActivity(task, 'access-changed', req.user._id, 'Read-only task access updated');
+  }
+
+  const structureError = await applyTaskStructure(task, req.body, req.user);
+  if (structureError) return res.status(400).json({ error: { message: structureError } });
+
   patchTask(task, req.body, req.user._id);
+  if (previousStatus !== task.status) {
+    addActivity(task, 'status-changed', req.user._id, `Status changed from ${previousStatus} to ${task.status}`);
+    if (task.status === 'Review') {
+      task.submittedForReviewAt = new Date();
+      task.submittedForReviewBy = req.user._id;
+      addActivity(task, 'submitted-for-review', req.user._id, 'Task submitted for approval');
+    }
+    if (task.status === 'Done') {
+      task.approvedAt = new Date();
+      task.approvedBy = req.user._id;
+      addActivity(task, 'approved', req.user._id, 'Task approved and completed');
+    }
+  }
   await task.save();
+  await recordAudit('task', task._id, task.status === 'Done' ? 'approved' : 'updated', req.user._id, task.activity?.at(-1)?.details || 'Task updated');
   await populateTask(task);
-  await notifyUsers([task.assignee, task.createdBy].filter((id) => String(id || '') !== String(req.user._id)), {
-    title: `${task.status === 'Done' ? 'Task completed' : 'Task updated'}: ${task.ticketNumber}`,
-    body: task.title,
-    metadata: notificationMetadata('task.updated', task._id, req.user),
+  if (previousStatus !== task.status) {
+    await notifyTaskStatusChange(task, req.user, previousStatus);
+  } else {
+    const recipients = await taskNoteRecipientIds(task, req.user._id);
+    if (userId(previousAssignee) && userId(previousAssignee) !== userId(req.user)) recipients.push(previousAssignee);
+    await notifyUsers(recipients, {
+      title: `Task updated: ${task.ticketNumber}`,
+      body: `${req.user.name || 'A task member'} updated "${task.title}". Open the task to review the latest details.`,
+      metadata: notificationMetadata('task.updated', task._id, req.user),
+    });
+  }
+  return res.json({ data: await taskData(task) });
+}
+
+export async function submitTaskForReview(req, res) {
+  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
+
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
+  if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
+  if (task.status === 'Done') return res.status(409).json({ error: { message: 'Completed tasks cannot be submitted' } });
+  if (task.status === 'Review') return res.status(409).json({ error: { message: 'This task is already awaiting approval' } });
+  if (!canSubmitTaskForReview(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only the assigned user can submit work for task-owner approval' } });
+  }
+
+  const description = String(req.body.description || '').trim();
+  if (!description) return res.status(400).json({ error: { message: 'Add a submission description' } });
+  if (description.length > 2000) return res.status(400).json({ error: { message: 'Submission description is too long' } });
+
+  const previousStatus = task.status;
+  task.reviewSubmissions ||= [];
+  task.reviewSubmissions.push({
+    description,
+    attachments: cleanAttachments(req.body.attachments),
+    submittedBy: req.user._id,
+    decision: 'pending',
   });
+  task.status = 'Review';
+  task.submittedForReviewAt = new Date();
+  task.submittedForReviewBy = req.user._id;
+  addActivity(task, 'status-changed', req.user._id, `Status changed from ${previousStatus} to Review`);
+  addActivity(task, 'submitted-for-review', req.user._id, 'Task submitted for approval');
+  await task.save();
+  await recordAudit('task', task._id, 'submitted-for-review', req.user._id, 'Task submitted for approval');
+  await populateTask(task);
+  await notifyTaskStatusChange(task, req.user, previousStatus);
+  return res.json({ data: await taskData(task) });
+}
+
+export async function rejectTask(req, res) {
+  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
+
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
+  if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
+  if (task.status !== 'Review') return res.status(409).json({ error: { message: 'Only tasks in review can be rejected' } });
+  if (!canApproveTask(req.user, task)) return res.status(403).json({ error: { message: 'Only the accountable task owner can reject this task' } });
+  const comment = String(req.body.comment || '').trim();
+  if (!comment) return res.status(400).json({ error: { message: 'A rejection comment is required' } });
+
+  const previousStatus = task.status;
+  task.status = 'In Progress';
+  task.reviewRejections ||= [];
+  task.reviewRejections.push({ comment, rejectedBy: req.user._id });
+  const submission = submissionForDecision(task);
+  if (submission) {
+    submission.decision = 'declined';
+    submission.decisionComment = comment;
+    submission.decidedBy = req.user._id;
+    submission.decidedAt = new Date();
+  }
+  addActivity(task, 'rejected', req.user._id, comment);
+  await task.save();
+  await recordAudit('task', task._id, 'rejected', req.user._id, comment);
+  await populateTask(task);
+  await notifyTaskStatusChange(task, req.user, previousStatus);
   return res.json({ data: await taskData(task) });
 }
 
 export async function addTaskNote(req, res) {
-  const task = await Task.findOne(taskQueryFor(req.user, { _id: req.params.id }));
+  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
+
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
   }
+  if (task.status === 'Done') {
+    return res.status(409).json({ error: { message: 'Completed tasks cannot be edited' } });
+  }
+  if (task.status === 'Review') {
+    return res.status(409).json({ error: { message: 'Notes are locked while the task is awaiting approval' } });
+  }
+  if (!canUpdateTask(req.user, task)) {
+    return res.status(403).json({ error: { message: 'Only task participants can update this task' } });
+  }
+  if (isReadOnlyTaskUser(req.user, task)) return res.status(403).json({ error: { message: 'This task was shared with you as read-only' } });
 
   if (!req.body.title?.trim() || !req.body.description?.trim()) {
     return res.status(400).json({ error: { message: 'Note title and description are required' } });
   }
 
+  const subject = req.body.title.trim();
   task.notes.push({
-    title: req.body.title,
-    description: req.body.description,
+    title: subject,
+    description: req.body.description.trim(),
     attachments: cleanAttachments(req.body.attachments),
     createdBy: req.user._id,
   });
+  addActivity(task, 'note-added', req.user._id, `Added note: ${subject}`);
   await task.save();
+  await recordAudit('task', task._id, 'note-added', req.user._id, 'Task note added');
   await populateTask(task);
-  await notifyUsers([task.assignee, task.createdBy].filter((id) => String(id || '') !== String(req.user._id)), {
+  const recipients = await taskNoteRecipientIds(task, req.user._id);
+  await notifyUsers(recipients, {
     title: `Task note added: ${task.ticketNumber}`,
-    body: task.title,
+    body: `${req.user.name || 'A task member'} added "${subject}" to ${task.title}`,
     metadata: notificationMetadata('task.note', task._id, req.user),
   });
   return res.status(201).json({ data: await taskData(task) });
 }
 
-export async function deleteTask(req, res) {
-  if (!canManageTasks(req.user)) {
+export async function delegateTask(req, res) {
+  if (!canAssignTasks(req.user)) {
     return res.status(403).json({ error: { message: 'Forbidden' } });
   }
 
-  const task = await Task.findOneAndDelete({ _id: req.params.id });
+  const parentTask = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
+  if (!parentTask) return res.status(404).json({ error: { message: 'Task not found' } });
+  if (parentTask.status === 'Done') return res.status(409).json({ error: { message: 'Completed tasks cannot be delegated' } });
+  if (!canManageAllTasks(req.user) && userId(parentTask.assignee) !== userId(req.user) && userId(parentTask.accountableOwner) !== userId(req.user)) {
+    return res.status(403).json({ error: { message: 'Only the responsible owner can delegate this task' } });
+  }
+  if (!req.body.title?.trim()) return res.status(400).json({ error: { message: 'Delegated task title is required' } });
+
+  const assignee = await findAssignee(req.user, req.body.assignee);
+  if (!assignee) return res.status(400).json({ error: { message: 'Select an active user from your team' } });
+  const collaborators = await findCollaborators(req.user, req.body.collaborators, assignee._id);
+  if (collaborators === null) return res.status(400).json({ error: { message: 'Select active collaborators from your team' } });
+
+  const childDueDate = req.body.dueDate ? new Date(req.body.dueDate) : undefined;
+  if (childDueDate && Number.isNaN(childDueDate.getTime())) return res.status(400).json({ error: { message: 'Select a valid deadline' } });
+  if (childDueDate && parentTask.dueDate && childDueDate > parentTask.dueDate) {
+    return res.status(400).json({ error: { message: 'A delegated task deadline cannot be later than its parent task' } });
+  }
+
+  const task = new Task({
+    createdBy: req.user._id,
+    assignee: assignee._id,
+    accountableOwner: parentTask.accountableOwner || parentTask.assignee,
+    collaborators: collaborators || [],
+    parentTask: parentTask._id,
+    department: parentTask.department,
+    project: parentTask.project,
+    milestone: parentTask.milestone,
+  });
+  const structureError = await applyTaskStructure(task, req.body, req.user);
+  if (structureError) return res.status(400).json({ error: { message: structureError } });
+  patchTask(task, { ...req.body, status: undefined }, req.user._id);
+  addAssignment(task, 'delegated', assignee._id, req.user._id, undefined, String(req.body.assignmentReason || '').trim());
+  addActivity(task, 'created', req.user._id, 'Delegated task created');
+  addActivity(task, 'delegated', req.user._id, `Delegated from parent task "${parentTask.title || 'Untitled'}"`);
+  addActivity(parentTask, 'delegated', req.user._id, `Delegated work to ${userLabel(assignee)}`);
+  await task.save();
+  await parentTask.save();
+  await Promise.all([
+    recordAudit('task', task._id, 'delegated', req.user._id, 'Delegated task created'),
+    recordAudit('task', parentTask._id, 'delegated', req.user._id, 'Delegated work created'),
+  ]);
+  await populateTask(task);
+  await notifyUsers([task.assignee], {
+    title: `Delegated task: ${task.ticketNumber}`,
+    body: `${req.user.name || 'A task owner'} delegated "${task.title}" to you.`,
+    metadata: notificationMetadata('task.delegated', task._id, req.user),
+  });
+  return res.status(201).json({ data: await taskData(task) });
+}
+
+export async function deleteTask(req, res) {
+  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
+
+  const task = await Task.findOne({ _id: req.params.id });
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
   }
+  const isTaskOwner = userId(task.createdBy) === userId(req.user);
+  if (!canManageAllTasks(req.user) && !isTaskOwner) {
+    return res.status(403).json({ error: { message: 'Only the task owner can delete this task' } });
+  }
+  task.archivedAt = new Date();
+  task.archivedBy = req.user._id;
+  task.archiveReason = String(req.body?.reason || '').trim();
+  addActivity(task, 'archived', req.user._id, isTaskOwner ? 'Task archived by owner' : 'Task archived by administrator');
+  await task.save();
+  await recordAudit('task', task._id, 'archived', req.user._id, task.archiveReason || 'Task archived');
+  return res.json({ data: { id: req.params.id, archivedAt: task.archivedAt } });
+}
 
-  return res.json({ data: { id: req.params.id } });
+export async function listArchivedTasks(req, res) {
+  if (!canMonitorAllTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  const tasks = await Task.find({ archivedAt: { $ne: null } }).setOptions({ withArchived: true }).sort({ archivedAt: -1 }).limit(100);
+  return res.json({ data: await Promise.all(tasks.map(taskData)) });
+}
+
+export async function restoreTask(req, res) {
+  if (!canManageAllTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  const task = await Task.findOne({ _id: req.params.id, archivedAt: { $ne: null } }).setOptions({ withArchived: true });
+  if (!task) return res.status(404).json({ error: { message: 'Archived task not found' } });
+  task.archivedAt = undefined;
+  task.archivedBy = undefined;
+  task.archiveReason = undefined;
+  addActivity(task, 'restored', req.user._id, 'Task restored by administrator');
+  await task.save();
+  await recordAudit('task', task._id, 'restored', req.user._id, 'Task restored');
+  return res.json({ data: await taskData(task) });
+}
+
+export async function listTaskAudit(req, res) {
+  const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
+  if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
+  const logs = await AuditLog.find({ entityType: 'task', entityId: task._id }).populate('actor', 'name email role').sort({ createdAt: -1 }).limit(200);
+  return res.json({ data: logs });
 }

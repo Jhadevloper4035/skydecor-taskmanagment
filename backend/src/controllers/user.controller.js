@@ -1,8 +1,12 @@
 import { User } from '../models/user.model.js';
+import { descendantIds } from '../services/hierarchy.service.js';
 import { hashPassword } from '../services/password.service.js';
+import { queueWelcomeEmail } from '../services/notification.service.js';
 
 const PRIVILEGED_ROLES = ['superadmin', 'admin'];
-const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'role', 'status', 'timezone'];
+const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
+const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone'];
+const MAX_MANAGER_TEAM_SIZE = 20;
 
 function stripPassword(body) {
   const { password, passwordHash, ...user } = body;
@@ -29,7 +33,112 @@ function adminCanManage(actor, targetUser) {
   return actor?.role === 'admin' ? !PRIVILEGED_ROLES.includes(targetUser.role) : true;
 }
 
+function directorManagerFilter(directorId) {
+  return { role: 'manager', $or: [{ manager: directorId }, { additionalDirectors: directorId }] };
+}
+
+function cleanAdditionalDirectors(value, primaryDirectorId) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  return [...new Set(value.map((id) => String(id || '').trim()).filter(Boolean))]
+    .filter((id) => id !== String(primaryDirectorId || ''));
+}
+
+function cleanReportingTo(value, userId) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  return [...new Set(value.map((id) => String(id || '').trim()).filter(Boolean))].filter((id) => id !== String(userId || ''));
+}
+
+async function reportingToError(reportingTo, userId) {
+  if (reportingTo === undefined) return '';
+  if (reportingTo === null) return 'Reporting relationships must be a list';
+  if (reportingTo.length > 10) return 'A user can report to at most 10 people';
+  const parents = await User.find({ _id: { $in: reportingTo }, status: 'active' }).select('_id').limit(10);
+  if (parents.length !== reportingTo.length) return 'Select active users for reporting relationships';
+  if (!userId) return '';
+  const descendants = new Set(await descendantIds(userId));
+  return reportingTo.some((id) => descendants.has(String(id))) ? 'A user cannot report to a descendant' : '';
+}
+
+async function additionalDirectorError(directorIds, role) {
+  if (directorIds === undefined) return '';
+  if (!directorIds) return 'Additional directors must be a list';
+  if (role !== 'manager' && directorIds.length) return 'Only managers can have additional directors';
+  if (!directorIds.length) return '';
+
+  const directors = await User.find({ _id: { $in: directorIds }, role: 'director', status: 'active' }).select('_id');
+  return directors.length === directorIds.length ? '' : 'Select active director accounts only';
+}
+
+async function managerScopeError(actor, role, managerId, additionalDirectors = []) {
+  if (actor?.role === 'director') {
+    if (PRIVILEGED_ROLES.includes(role) || role === 'director') return 'Directors can manage only their managers and team members';
+    if (role === 'manager') {
+      return String(managerId) === String(actor._id) || additionalDirectors.includes(String(actor._id)) ? '' : 'Managers must report to their director';
+    }
+    if (role === 'team-lead') {
+      const manager = await User.findOne({ _id: managerId, ...directorManagerFilter(actor._id) });
+      return manager ? '' : 'Select a manager from your team';
+    }
+
+    const teamLead = await User.findOne({ _id: managerId, role: 'team-lead' }).select('manager');
+    if (!teamLead) return 'Select a team lead from one of your managers';
+    const manager = await User.findOne({ _id: teamLead.manager, ...directorManagerFilter(actor._id) });
+    return manager ? '' : 'Select a team lead from one of your managers';
+  }
+
+  if (actor?.role !== 'manager') return '';
+  if (PRIVILEGED_ROLES.includes(role) || role === 'manager') return 'Managers can manage only their team leads and team members';
+  if (role === 'team-lead') return String(managerId) === String(actor._id) ? '' : 'Team leads must report to their manager';
+  if (!managerId) return 'Team members must be assigned to one of your team leads';
+
+  const teamLead = await User.findOne({ _id: managerId, manager: actor._id, role: 'team-lead' });
+  return teamLead ? '' : 'Select a team lead from your team';
+}
+
+async function managerAssignmentError(managerId, role, currentUserId) {
+  if (!managerId) {
+    if (role === 'manager') return 'Managers must report to a director';
+    return role === 'team-lead' ? 'Team leads must report to a manager' : '';
+  }
+
+  if (role === 'director' || PRIVILEGED_ROLES.includes(role)) {
+    return 'Directors and administrators cannot report to another user';
+  }
+
+  if (currentUserId && String(managerId) === String(currentUserId)) {
+    return 'A user cannot be their own manager';
+  }
+
+  const reportingRole = role === 'manager' ? 'director' : role === 'team-lead' ? 'manager' : 'team-lead';
+  const manager = await User.findOne({ _id: managerId, role: reportingRole, status: 'active' });
+  if (!manager) return `Select an active ${reportingRole === 'team-lead' ? 'team lead' : reportingRole}`;
+
+  const filter = { manager: manager._id };
+  if (currentUserId) filter._id = { $ne: currentUserId };
+
+  // ponytail: count-then-write can briefly exceed 20 under concurrent requests; use a transaction if concurrent bulk imports are added.
+  if (await User.countDocuments(filter) >= MAX_MANAGER_TEAM_SIZE) {
+    return `A ${reportingRole === 'team-lead' ? 'team lead' : reportingRole} can have at most ${MAX_MANAGER_TEAM_SIZE} direct reports`;
+  }
+
+  return '';
+}
+
+async function managerCanChange(currentUser, update) {
+  if (!LEADERSHIP_ROLES.includes(currentUser.role) || (update.role === undefined && update.status === undefined)) return '';
+  if ((update.role === undefined || update.role === currentUser.role) && (update.status === undefined || update.status === 'active')) return '';
+
+  const teamSize = await User.countDocuments({ manager: currentUser._id });
+  return teamSize ? `Reassign ${teamSize} direct report${teamSize === 1 ? '' : 's'} before changing this ${currentUser.role === 'team-lead' ? 'team lead' : currentUser.role}` : '';
+}
+
 export async function createUser(req, res) {
+  if (req.user && !PRIVILEGED_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: { message: 'Only administrators can create users' } });
+  }
+
   if (!req.body.password) {
     return res.status(400).json({ error: { message: 'Password is required' } });
   }
@@ -47,18 +156,72 @@ export async function createUser(req, res) {
     return res.status(400).json({ error: { message: roleError } });
   }
 
+  const userData = allowedUserUpdate(stripPassword(req.body));
+  const role = userData.role || 'sales';
+  const suppliedReportingTo = userData.reportingTo !== undefined;
+  if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: { message: 'Only administrators can configure reporting relationships' } });
+  }
+
+  if (!String(userData.manager || '').trim()) delete userData.manager;
+  const additionalDirectors = cleanAdditionalDirectors(userData.additionalDirectors, userData.manager);
+  if (userData.additionalDirectors !== undefined) userData.additionalDirectors = additionalDirectors;
+  if (userData.additionalDirectors === null) {
+    return res.status(400).json({ error: { message: 'Additional directors must be a list' } });
+  }
+  const reportingTo = cleanReportingTo(userData.reportingTo, undefined);
+  if (reportingTo === null) return res.status(400).json({ error: { message: 'Reporting relationships must be a list' } });
+  if (suppliedReportingTo) userData.reportingTo = reportingTo;
+  if (!suppliedReportingTo && userData.manager) userData.reportingTo = [...new Set([userData.manager, ...(userData.additionalDirectors || [])])];
+  const reportingError = await reportingToError(suppliedReportingTo ? userData.reportingTo : undefined, undefined);
+  if (reportingError) return res.status(400).json({ error: { message: reportingError } });
+  const managerError = suppliedReportingTo ? '' : await managerAssignmentError(userData.manager, role);
+  if (managerError) {
+    return res.status(400).json({ error: { message: managerError } });
+  }
+
+  const additionalDirectorValidationError = await additionalDirectorError(userData.additionalDirectors, role);
+  if (additionalDirectorValidationError) {
+    return res.status(400).json({ error: { message: additionalDirectorValidationError } });
+  }
+  const scopeError = await managerScopeError(req.user, role, userData.manager, userData.additionalDirectors || []);
+  if (scopeError) {
+    return res.status(403).json({ error: { message: scopeError } });
+  }
+
   const user = await User.create({
-    ...allowedUserUpdate(stripPassword(req.body)),
+    ...userData,
     passwordHash: await hashPassword(req.body.password),
   });
+
+  void queueWelcomeEmail(user, userData.manager).catch(() => {});
 
   res.status(201).json({ data: user });
 }
 
 export async function listUsers(req, res) {
+  if (LEADERSHIP_ROLES.includes(req.user?.role)) {
+    const userIds = (await descendantIds(req.user._id)).filter((id) => id !== String(req.user._id));
+    const users = await User.find({ _id: { $in: userIds } }).sort({ createdAt: -1 }).limit(1000);
+    return res.json({ data: users });
+  }
+
   const filter = req.user?.role === 'admin' ? { role: { $nin: PRIVILEGED_ROLES } } : {};
   const users = await User.find(filter).sort({ createdAt: -1 }).limit(50);
   res.json({ data: users });
+}
+
+export async function listHierarchyUsers(req, res) {
+  const fields = 'name email phone designation role status manager additionalDirectors reportingTo territories timezone';
+
+  if (LEADERSHIP_ROLES.includes(req.user.role)) {
+    const userIds = (await descendantIds(req.user._id)).filter((id) => id !== String(req.user._id));
+    const users = await User.find({ _id: { $in: userIds } }).select(fields).limit(1000);
+    return res.json({ data: [req.user, ...users] });
+  }
+
+  const users = await User.find({ role: { $nin: PRIVILEGED_ROLES }, status: 'active' }).select(fields).limit(1000);
+  return res.json({ data: users });
 }
 
 export async function getUser(req, res) {
@@ -72,9 +235,13 @@ export async function getUser(req, res) {
     return res.status(403).json({ error: { message: 'Admins can manage non-privileged users only' } });
   }
 
+  const scopeError = await managerScopeError(req.user, user.role, user.manager, (user.additionalDirectors || []).map(String));
+  if (scopeError) {
+    return res.status(403).json({ error: { message: scopeError } });
+  }
+
   return res.json({ data: user });
 }
-
 export async function updateUser(req, res) {
   const update = allowedUserUpdate(stripPassword(req.body));
   const currentUser = await User.findById(req.params.id);
@@ -85,6 +252,32 @@ export async function updateUser(req, res) {
 
   if (!adminCanManage(req.user, currentUser) || (req.user?.role === 'admin' && update.role && PRIVILEGED_ROLES.includes(update.role))) {
     return res.status(403).json({ error: { message: 'Admins can manage non-privileged users only' } });
+  }
+  const suppliedReportingTo = update.reportingTo !== undefined;
+  if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: { message: 'Only administrators can configure reporting relationships' } });
+  }
+
+  if (req.user?.role === 'director' && update.role === 'manager') update.manager = req.user._id;
+  if (req.user?.role === 'manager' && update.role === 'team-lead') update.manager = req.user._id;
+  const additionalDirectors = cleanAdditionalDirectors(
+    update.additionalDirectors === undefined ? currentUser.additionalDirectors : update.additionalDirectors,
+    update.manager === undefined ? currentUser.manager : update.manager,
+  );
+  if (update.additionalDirectors !== undefined) update.additionalDirectors = additionalDirectors;
+  if (additionalDirectors === null) {
+    return res.status(400).json({ error: { message: 'Additional directors must be a list' } });
+  }
+  const role = update.role || currentUser.role;
+  const managerId = update.manager === undefined ? currentUser.manager : update.manager;
+  const reportingTo = cleanReportingTo(suppliedReportingTo ? update.reportingTo : currentUser.reportingTo, currentUser._id);
+  if (reportingTo === null) return res.status(400).json({ error: { message: 'Reporting relationships must be a list' } });
+  if (suppliedReportingTo) update.reportingTo = reportingTo;
+  const reportingError = await reportingToError(suppliedReportingTo ? reportingTo : undefined, currentUser._id);
+  if (reportingError) return res.status(400).json({ error: { message: reportingError } });
+  const scopeError = await managerScopeError(req.user, role, managerId, additionalDirectors || []);
+  if (scopeError) {
+    return res.status(403).json({ error: { message: scopeError } });
   }
 
   if (update.phone !== undefined && !String(update.phone).trim()) {
@@ -102,12 +295,40 @@ export async function updateUser(req, res) {
     }
   }
 
+  const additionalDirectorValidationError = await additionalDirectorError(additionalDirectors, role);
+  if (additionalDirectorValidationError) {
+    return res.status(400).json({ error: { message: additionalDirectorValidationError } });
+  }
+  if (req.user?.role === 'director' && update.additionalDirectors !== undefined && additionalDirectors?.length) {
+    return res.status(403).json({ error: { message: 'Only administrators can add additional directors' } });
+  }
+
+  if (!suppliedReportingTo && (update.manager !== undefined || update.role !== undefined)) {
+    const managerError = await managerAssignmentError(
+      update.manager === undefined ? currentUser.manager : update.manager,
+      update.role || currentUser.role,
+      currentUser._id,
+    );
+    if (managerError) {
+      return res.status(400).json({ error: { message: managerError } });
+    }
+  }
+
+  if (!suppliedReportingTo && (update.manager !== undefined || update.additionalDirectors !== undefined)) {
+    update.reportingTo = [...new Set([update.manager, ...(additionalDirectors || [])])];
+  }
+
+  const managerChangeError = await managerCanChange(currentUser, update);
+  if (managerChangeError) {
+    return res.status(400).json({ error: { message: managerChangeError } });
+  }
+
   if (req.body.password) {
     update.passwordHash = await hashPassword(req.body.password);
   }
 
   const user = await User.findByIdAndUpdate(req.params.id, update, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
   });
 

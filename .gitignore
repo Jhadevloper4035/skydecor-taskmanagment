@@ -15,9 +15,12 @@ frontend/.env.*
 *.env
 *.env.*
 *.local
+*.local.md
 *.credentials
 *.credentials.*
 credentials.json
+docs/*[Cc]redentials*.csv
+backend/data/organization-users.json
 service-account*.json
 *.pem
 *.key
@@ -75,7 +78,7 @@ Thumbs.db
 .eslintcache
 .code-review-graph/
 
-# Terraform
+# Sensitive infrastructure state
 **/.terraform/
 *.tfstate
 *.tfstate.*
@@ -83,3 +86,6 @@ Thumbs.db
 *.tfvars
 crash.log
 crash.*.log
+
+# MindexAI
+.mindexai/

@@ -1,14 +1,8 @@
-import FullCalendar from '@fullcalendar/react'
-import bootstrapPlugin from '@fullcalendar/bootstrap'
-import dayGridPlugin from '@fullcalendar/daygrid'
-import interactionPlugin, { type DateClickArg } from '@fullcalendar/interaction'
-import listPlugin from '@fullcalendar/list'
-import timeGridPlugin from '@fullcalendar/timegrid'
-import type { EventClickArg } from '@fullcalendar/core/index.js'
-import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { Alert, Badge, Button, Card, CardBody, Col, Form, Row, Table } from 'react-bootstrap'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Badge, Button, Card, CardBody, Col, Form, Modal, Row, Table } from 'react-bootstrap'
 import { Link, useLocation } from 'react-router-dom'
 import { toast } from 'react-toastify'
+import Swal from 'sweetalert2'
 
 import DropzoneFormInput from '@/components/form/DropzoneFormInput'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
@@ -27,8 +21,9 @@ type TodoStatus = 'Pending' | 'In-Progress' | 'Completed'
 type TaskStatus = 'Backlog' | 'To Do' | 'In Progress' | 'Review' | 'Testing' | 'Blocked' | 'Done'
 type TodoPriority = 'Low' | 'Medium' | 'High' | 'Critical'
 
-type TodoUser = Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'>
+type TodoUser = Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'> & { manager?: string | TodoUser }
 type TaskAttachment = { key: string; url?: string; contentType?: string; originalName?: string; size?: number; checksum?: string; attachmentToken?: string }
+type ProjectOption = { _id: string; name: string; department?: { name?: string } }
 
 type SalesTodo = {
   _id: string
@@ -39,9 +34,16 @@ type SalesTodo = {
   priority: TodoPriority
   assignedTo?: string | TodoUser
   assignee?: string | TodoUser
+  accountableOwner?: string | TodoUser
+  collaborators?: Array<string | TodoUser>
+  assignments?: Array<{ assignee?: string | TodoUser; previousAssignee?: string | TodoUser }>
+  project?: string | ProjectOption
   createdBy?: string | TodoUser
   completedAt?: string
   createdAt?: string
+  submittedForReviewAt?: string
+  submittedForReviewBy?: string | TodoUser
+  reviewRejections?: Array<{ comment: string; rejectedAt?: string }>
   description?: string
   acceptanceCriteria?: string
   projectEpic?: string
@@ -61,6 +63,7 @@ const emptyForm = {
   status: 'Pending' as TodoStatus | TaskStatus,
   priority: 'Medium' as TodoPriority,
   assignedTo: '',
+  project: '',
   projectEpic: '',
   labels: '',
   dependenciesBlockers: '',
@@ -71,15 +74,37 @@ const emptyForm = {
 }
 const todoStatuses = ['Pending', 'In-Progress', 'Completed']
 const taskStatuses = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done']
+const editableTaskStatuses = taskStatuses.filter((status) => status !== 'Done')
 const statusVariant = (status: TodoStatus | TaskStatus) => (status === 'Completed' || status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : status === 'In-Progress' || status === 'In Progress' || status === 'Review' || status === 'Testing' ? 'warning' : 'primary')
+const taskStatusLabel = (status: TodoStatus | TaskStatus) => status === 'Review' ? 'Submitted' : status
 const priorityColor = (priority: TodoPriority) => (priority === 'Critical' || priority === 'High' ? 'danger' : priority === 'Medium' ? 'warning' : 'success')
-const priorityBg = priorityColor
-const personName = (person?: string | TodoUser) => (typeof person === 'object' ? person.name : '')
 const personId = (person?: string | TodoUser) => (typeof person === 'object' ? person._id : person)
 const personRole = (person?: string | TodoUser) => (typeof person === 'object' ? person.role : '')
+const personObject = (person?: string | TodoUser) => (typeof person === 'object' ? person : undefined)
+const personCell = (person?: TodoUser) => person ? (
+  <div className="text-truncate" style={{ maxWidth: 170 }}>
+    <div className="fw-medium text-truncate">{person.name}</div>
+    <div className="text-muted fs-13 text-truncate">{person.email}</div>
+  </div>
+) : <span className="text-muted">—</span>
+const taskHierarchy = (todo: SalesTodo) => {
+  const assignee = personObject(todo.assignee || todo.assignedTo)
+  if (!assignee) return { assignee: undefined, teamLead: undefined, manager: undefined }
+  if (assignee.role === 'manager') return { assignee, teamLead: undefined, manager: assignee }
+
+  const directManager = personObject(assignee.manager)
+  if (assignee.role === 'team-lead') return { assignee, teamLead: assignee, manager: directManager?.role === 'manager' ? directManager : undefined }
+
+  return {
+    assignee,
+    teamLead: directManager?.role === 'team-lead' ? directManager : undefined,
+    manager: directManager?.role === 'team-lead' ? personObject(directManager.manager) : directManager?.role === 'manager' ? directManager : undefined,
+  }
+}
 const dayKey = (value: string | Date) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 const isToday = (value?: string) => Boolean(value && dayKey(value) === dayKey(new Date()))
 const isOverdue = (todo: SalesTodo) => Boolean(todo.dueDate && todo.status !== 'Completed' && todo.status !== 'Done' && new Date(todo.dueDate).getTime() < Date.now() && !isToday(todo.dueDate))
+const isReviewDeclined = (todo: SalesTodo) => todo.status === 'In Progress' && Boolean(todo.reviewRejections?.length)
 const attachmentName = (file: TaskAttachment) => (file.originalName || file.key).replace(/^\.?\//, '')
 const attachmentExtension = (file: TaskAttachment) => attachmentName(file).split('.').pop()?.toUpperCase() || 'FILE'
 
@@ -89,11 +114,17 @@ const TODO = () => {
   const user = useAuthStore((state) => state.user)
   const [todos, setTodos] = useState<SalesTodo[]>([])
   const [users, setUsers] = useState<UserType[]>([])
+  const [projects, setProjects] = useState<ProjectOption[]>([])
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState('')
+  const [showTodoDetails, setShowTodoDetails] = useState(false)
+  const todoTitleRef = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
   const [assigneeFilter, setAssigneeFilter] = useState('')
+  const [creatorFilter, setCreatorFilter] = useState('')
+  const [managerFilter, setManagerFilter] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
+  const [projectFilter, setProjectFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('')
   const [fromDateFilter, setFromDateFilter] = useState('')
@@ -104,33 +135,79 @@ const TODO = () => {
   const [uploadFailed, setUploadFailed] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<SalesTodo>()
   const [deleting, setDeleting] = useState(false)
+  const [declineTarget, setDeclineTarget] = useState<SalesTodo>()
+  const [declineComment, setDeclineComment] = useState('')
+  const [reviewSavingId, setReviewSavingId] = useState('')
   const [error, setError] = useState('')
   const isTodoPage = pathname.includes('/apps/todo')
-  const canAssign = !isTodoPage && (user?.role === 'superadmin' || user?.role === 'admin')
+  const canAssign = !isTodoPage && ['superadmin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const canDelete = !isTodoPage && user?.role === 'superadmin'
+  const isAdminPanel = user?.role === 'superadmin'
+  const isTaskMonitor = user?.role === 'admin'
+  const isDirectorPanel = user?.role === 'director'
+  const isManagerPanel = user?.role === 'manager'
+  const isTeamLeadPanel = user?.role === 'team-lead'
   const isPendingPage = pathname.includes('/tasks/pending')
+  const isApprovalRequiredPage = pathname.includes('/tasks/approval-required')
   const isExceededDeadlinePage = pathname.includes('/tasks/exceeded-deadline')
+  const isCreatedByMePage = pathname.includes('/tasks/created-by-me')
+  const isAssignedToMePage = pathname.includes('/tasks/assigned-to-me')
   const isCreatePage = pathname.includes('/tasks/create')
   const itemName = isTodoPage ? 'Todo' : 'Task'
-  const pageTitle = isTodoPage ? 'Todo' : isCreatePage ? 'Create Task' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : canAssign ? 'All Tasks' : 'My Tasks'
+  const pageTitle = isTodoPage ? 'My Todos' : isCreatePage ? 'Create Task' : isApprovalRequiredPage ? 'Approval Required' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : isCreatedByMePage ? 'Tasks Created by Me' : isAssignedToMePage ? 'Tasks Assigned to Me' : isTaskMonitor ? 'Task Monitor' : isAdminPanel ? 'Admin Task Panel' : isDirectorPanel ? 'Director Task Panel' : isManagerPanel ? 'Manager Panel' : isTeamLeadPanel ? 'Team Lead Panel' : 'My Tasks'
+  const panelDescription = isApprovalRequiredPage ? 'Submitted tasks waiting for your approval or decline decision.' : isCreatedByMePage ? 'Tasks you created, including work assigned across the reporting ladder.' : isAssignedToMePage ? 'Tasks currently assigned to you.' : isTaskMonitor ? 'Read-only monitoring of company task progress.' : isAdminPanel ? 'All tasks across managers, team leads, and team members' : isDirectorPanel ? 'All tasks across your reporting hierarchy and department teams' : isManagerPanel ? 'Your work and tasks across all of your team leads and members' : isTeamLeadPanel ? 'Your work and tasks assigned to your team members' : 'Tasks assigned to you'
   const apiPath = isTodoPage ? '/todos' : '/tasks'
+  const listQuery = new URLSearchParams()
+  if (isCreatedByMePage) listQuery.set('createdBy', 'me')
+  if (isAssignedToMePage) listQuery.set('assignedTo', 'me')
+  if (isExceededDeadlinePage && !isTodoPage) listQuery.set('deadline', 'exceeded')
+  if (isPendingPage && !isTodoPage) listQuery.set('status', 'To Do')
+  const listPath = isApprovalRequiredPage ? '/tasks/reviews' : `${apiPath}${listQuery.size ? `?${listQuery.toString()}` : ''}`
   const resetForm = () => {
     setForm({ ...emptyForm, status: isTodoPage ? 'Pending' : 'To Do' })
+    setShowTodoDetails(false)
     setUploadFailed(false)
     setUploadProgress(0)
   }
+  const focusTodoComposer = () => {
+    setEditingId('')
+    resetForm()
+    todoTitleRef.current?.focus()
+  }
   const groups = useMemo(() => [...new Set(users.map((person) => person.role).filter(Boolean))].sort(), [users])
+  const taskAssignees = useMemo(
+    () => users.filter((person) => {
+      if (isAdminPanel) return person.role !== 'superadmin'
+      if (isDirectorPanel) return person.role === 'manager'
+      if (isManagerPanel) return person.role === 'team-lead'
+      return isTeamLeadPanel && !['superadmin', 'admin', 'director', 'manager', 'team-lead'].includes(person.role)
+    }),
+    [isAdminPanel, isDirectorPanel, isManagerPanel, isTeamLeadPanel, users],
+  )
+  const managers = useMemo(() => users.filter((person) => person.role === 'manager'), [users])
+  const selectedManagerTeam = useMemo(() => {
+    if (!managerFilter) return undefined
+
+    const teamLeadIds = users.filter((person) => person.manager === managerFilter && person.role === 'team-lead').map((person) => person._id)
+    const teamMemberIds = users.filter((person) => teamLeadIds.includes(person.manager || '')).map((person) => person._id)
+    return new Set([managerFilter, ...teamLeadIds, ...teamMemberIds])
+  }, [managerFilter, users])
 
   const load = async () => {
     if (!token) return
     setLoading(true)
     setError('')
     try {
-      const [todoRes, userRes] = await Promise.all([
-        apiFetch<{ data: SalesTodo[] }>(isExceededDeadlinePage && !isTodoPage ? `${apiPath}?deadline=exceeded` : isPendingPage && !isTodoPage ? `${apiPath}?status=To%20Do` : apiPath, { token }),
-        canAssign ? apiFetch<{ data: UserType[] }>('/tasks/assignees', { token }) : Promise.resolve({ data: [] }),
+      const [todoRes, userRes, projectRes] = await Promise.all([
+        apiFetch<{ data: SalesTodo[] }>(listPath, { token }),
+        canAssign
+          ? apiFetch<{ data: UserType[] }>(isDirectorPanel ? '/users/hierarchy' : '/tasks/assignees', { token })
+          : Promise.resolve({ data: [] }),
+        canAssign ? apiFetch<{ data: ProjectOption[] }>('/projects', { token }) : Promise.resolve({ data: [] }),
       ])
       setTodos(todoRes.data)
       setUsers(userRes.data)
+      setProjects(projectRes.data)
     } catch (e) {
       setError(e instanceof Error ? e.message : `Unable to load ${itemName.toLowerCase()}s`)
     } finally {
@@ -140,39 +217,73 @@ const TODO = () => {
 
   useEffect(() => {
     load()
-  }, [apiPath, canAssign, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, token])
+  }, [apiPath, canAssign, isApprovalRequiredPage, isAssignedToMePage, isCreatedByMePage, isDirectorPanel, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, listPath, token])
 
   const visibleTodos = useMemo(() => {
     const query = search.toLowerCase().trim()
     return todos.filter(
       (todo) => {
         const dueDate = todo.dueDate?.slice(0, 10) || ''
+        const assigneeId = String(personId(todo.assignee || todo.assignedTo) || '')
+        const creatorId = String(personId(todo.createdBy) || '')
+        const projectId = typeof todo.project === 'object' ? todo.project._id : todo.project || ''
+        const creator = personObject(todo.createdBy)
+        const projectName = typeof todo.project === 'object' ? todo.project.name : ''
 
         return (
           (!isTodoPage || personId(todo.assignedTo) === user?._id) &&
+          (!isCreatedByMePage || personId(todo.createdBy) === user?._id) &&
+          (!isAssignedToMePage || personId(todo.assignee || todo.assignedTo) === user?._id) &&
           (!isPendingPage || (isTodoPage ? todo.status === 'Pending' : todo.status === 'To Do')) &&
           (!isExceededDeadlinePage || isOverdue(todo)) &&
+          (!selectedManagerTeam || selectedManagerTeam.has(assigneeId)) &&
+          (!creatorFilter || creatorId === creatorFilter) &&
+          (!projectFilter || projectId === projectFilter) &&
           (!assigneeFilter || personId(todo.assignee || todo.assignedTo) === assigneeFilter) &&
           (!groupFilter || personRole(todo.assignee || todo.assignedTo) === groupFilter) &&
           (!statusFilter || todo.status === statusFilter) &&
           (!priorityFilter || todo.priority === priorityFilter) &&
           (!fromDateFilter || (dueDate && dueDate >= fromDateFilter)) &&
           (!toDateFilter || (dueDate && dueDate <= toDateFilter)) &&
-          (!query || todo.title.toLowerCase().includes(query) || todo.ticketNumber?.toLowerCase().includes(query))
+          (!query || todo.title.toLowerCase().includes(query) || todo.ticketNumber?.toLowerCase().includes(query) || creator?.name.toLowerCase().includes(query) || projectName.toLowerCase().includes(query))
         )
       },
     )
-  }, [assigneeFilter, fromDateFilter, groupFilter, isExceededDeadlinePage, isPendingPage, isTodoPage, priorityFilter, search, statusFilter, toDateFilter, todos, user?._id])
+  }, [assigneeFilter, creatorFilter, fromDateFilter, groupFilter, isAssignedToMePage, isCreatedByMePage, isExceededDeadlinePage, isPendingPage, isTodoPage, priorityFilter, projectFilter, search, selectedManagerTeam, statusFilter, toDateFilter, todos, user?._id])
   const completedTodos = visibleTodos.filter((todo) => todo.status === 'Completed' || todo.status === 'Done')
-  const calendarEvents = visibleTodos
-    .filter((todo) => todo.dueDate)
-    .map((todo) => ({
-      id: todo._id,
-      title: `${todo.status === 'Completed' ? 'Done: ' : ''}${todo.title}`,
-      start: todo.dueDate,
-      className: `bg-${priorityBg(todo.priority)}`,
-    }))
-
+  const openTodos = visibleTodos.filter((todo) => todo.status !== 'Completed' && todo.status !== 'Done')
+  const overdueTodos = visibleTodos.filter(isOverdue)
+  const todayLabel = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date())
+  const filtersActive = [search, creatorFilter, assigneeFilter, managerFilter, groupFilter, projectFilter, statusFilter, priorityFilter, fromDateFilter, toDateFilter].some(Boolean)
+  const clearFilters = () => {
+    setSearch('')
+    setCreatorFilter('')
+    setAssigneeFilter('')
+    setManagerFilter('')
+    setGroupFilter('')
+    setProjectFilter('')
+    setStatusFilter('')
+    setPriorityFilter('')
+    setFromDateFilter('')
+    setToDateFilter('')
+  }
+  const canEditTask = (todo: SalesTodo) => !isTaskMonitor && (isAdminPanel || [todo.createdBy, todo.accountableOwner]
+    .some((person) => personId(person) === user?._id)
+  )
+  const canReassignTask = (todo: SalesTodo) => !isTaskMonitor && (canEditTask(todo) || personId(todo.assignee) === user?._id)
+  const panelStats = isAdminPanel || isDirectorPanel
+    ? [
+        { label: 'Managers', value: managers.filter((manager) => isDirectorPanel ? manager.manager === user?._id || manager.additionalDirectors?.includes(user?._id || '') : true).length, variant: 'primary' },
+        { label: 'Team Leads', value: users.filter((person) => person.role === 'team-lead').length, variant: 'info' },
+        { label: 'Open Tasks', value: openTodos.length, variant: 'warning' },
+        { label: 'Exceeded Deadline', value: overdueTodos.length, variant: overdueTodos.length ? 'danger' : 'success' },
+      ]
+    : [
+        { label: isManagerPanel ? 'Team Leads' : isTeamLeadPanel ? 'Team Members' : 'Visible Tasks', value: isManagerPanel || isTeamLeadPanel ? users.length : visibleTodos.length, variant: 'primary' },
+        { label: 'Open Tasks', value: openTodos.length, variant: 'warning' },
+        { label: 'Exceeded Deadline', value: overdueTodos.length, variant: overdueTodos.length ? 'danger' : 'success' },
+        { label: 'Completed', value: completedTodos.length, variant: 'success' },
+      ]
   const uploadFiles = async (files: UploadFileType[]) => {
     if (!token || !files.length) return
     setUploading(true)
@@ -210,6 +321,7 @@ const TODO = () => {
         status: todoStatuses.includes(form.status) ? form.status : 'Pending',
         priority: form.priority,
         assignedTo: canAssign ? form.assignedTo : user?._id,
+        attachments: form.attachments,
       } : {
         title: form.title,
         description: form.description,
@@ -219,6 +331,7 @@ const TODO = () => {
         status: form.status,
         dueDate: form.dueDate || undefined,
         projectEpic: form.projectEpic,
+        project: form.project,
         labels: form.labels,
         dependenciesBlockers: form.dependenciesBlockers,
         technicalNotes: form.technicalNotes,
@@ -244,6 +357,7 @@ const TODO = () => {
 
   const editTask = (todo: SalesTodo) => {
     setEditingId(todo._id)
+    if (isTodoPage) setShowTodoDetails(true)
     setForm({
       title: todo.title,
       description: todo.description || '',
@@ -252,6 +366,7 @@ const TODO = () => {
       status: todo.status,
       priority: todo.priority,
       assignedTo: personId(todo.assignee || todo.assignedTo) || '',
+      project: typeof todo.project === 'object' ? todo.project._id : todo.project || '',
       projectEpic: todo.projectEpic || '',
       labels: todo.labels?.join(', ') || '',
       dependenciesBlockers: todo.dependenciesBlockers || '',
@@ -262,20 +377,33 @@ const TODO = () => {
     })
   }
 
-  const deleteTask = async () => {
-    if (!token || !deleteTarget) return
+  const deleteTask = async (target = deleteTarget) => {
+    if (!token || !target) return
 
     setDeleting(true)
     try {
-      await apiFetch(`${apiPath}/${deleteTarget._id}`, { method: 'DELETE', token })
-      setTodos((items) => items.filter((item) => item._id !== deleteTarget._id))
+      await apiFetch(`${apiPath}/${target._id}`, { method: 'DELETE', token })
+      setTodos((items) => items.filter((item) => item._id !== target._id))
       setDeleteTarget(undefined)
-      toast.success(`${itemName} deleted`)
+      toast.success(isTodoPage ? 'Todo deleted' : 'Task archived')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `Unable to delete ${itemName.toLowerCase()}`)
     } finally {
       setDeleting(false)
     }
+  }
+
+  const confirmTaskDeletion = async (todo: SalesTodo) => {
+    const result = await Swal.fire({
+      title: 'Delete task?',
+      text: 'This task will be removed from your active list. Its history will be retained.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Yes, delete task',
+      cancelButtonText: 'Cancel',
+    })
+    if (result.isConfirmed) await deleteTask(todo)
   }
 
   const patchTask = async (todo: SalesTodo, patch: Partial<SalesTodo>) => {
@@ -308,53 +436,96 @@ const TODO = () => {
     }
   }
 
-  const updatePriority = async (todo: SalesTodo, priority: TodoPriority) => {
-    const updated = await patchTask(todo, { priority })
-    if (updated) {
-      toast.success(`${itemName} priority updated`)
+  const approveTask = async (todo: SalesTodo) => {
+    if (!token) return
+    setReviewSavingId(todo._id)
+    try {
+      await apiFetch(`/tasks/${todo._id}`, { method: 'PATCH', token, body: JSON.stringify({ status: 'Done' }) })
+      setTodos((items) => items.filter((item) => item._id !== todo._id))
+      toast.success('Task approved')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to approve task')
+    } finally {
+      setReviewSavingId('')
     }
   }
 
-  const onDateClick = (arg: DateClickArg) => setForm((value) => ({ ...value, dueDate: arg.dateStr }))
-  const onEventClick = (arg: EventClickArg) => {
-    const todo = visibleTodos.find((item) => item._id === arg.event.id)
-    if (todo) editTask(todo)
+  const declineTask = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!token || !declineTarget || !declineComment.trim()) return
+    setReviewSavingId(declineTarget._id)
+    try {
+      await apiFetch(`/tasks/${declineTarget._id}/reject`, { method: 'POST', token, body: JSON.stringify({ comment: declineComment.trim() }) })
+      setTodos((items) => items.filter((item) => item._id !== declineTarget._id))
+      setDeclineTarget(undefined)
+      setDeclineComment('')
+      toast.success('Task declined with review note')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to decline task')
+    } finally {
+      setReviewSavingId('')
+    }
   }
 
   return (
     <>
-      <PageBreadcrumb subName={isTodoPage ? 'Todo' : 'Task Management'} title={pageTitle} />
+      <PageBreadcrumb subName={isTodoPage ? 'My Todos' : 'Task Management'} title={pageTitle} />
       <PageMetaData title={pageTitle} />
-      <Row>
+      <div className={isTodoPage ? 'todo-workspace' : undefined}>
+      {isTodoPage && (
+        <section className="todo-overview mb-4">
+          <div>
+            <h1 className="mb-1">My Day</h1>
+            <p className="mb-0">{todayLabel}</p>
+          </div>
+        </section>
+      )}
+      {!isTodoPage && (
+        <Row className="g-3 mb-3">
+          {panelStats.map((item) => (
+            <Col key={item.label} sm={6} xl={3}>
+              <Card className="h-100 border-0 shadow-sm">
+                <CardBody className="py-3 d-flex align-items-center justify-content-between">
+                  <div><div className="text-muted fs-13">{item.label}</div><h3 className="mb-0 mt-1">{item.value}</h3></div>
+                  <span className={`avatar-md rounded-circle bg-${item.variant} bg-opacity-10 text-${item.variant} d-inline-flex align-items-center justify-content-center`}>
+                    <IconifyIcon icon="bx:task" className="fs-20" />
+                  </span>
+                </CardBody>
+              </Card>
+            </Col>
+          ))}
+        </Row>
+      )}
+      <Row className={isTodoPage ? 'todo-composer-section' : undefined}>
         <Col>
           {(isTodoPage || editingId) && (
-            <Card>
+            <Card className={isTodoPage ? 'todo-composer-card border-0' : undefined}>
               <CardBody>
                 <Row>
-                  <Col xl={isTodoPage ? 3 : 12}>
-                  <div className="d-grid">
-                    <Button type="button" onClick={() => {
-                      setEditingId('')
-                      resetForm()
-                    }}>
-                      <IconifyIcon icon="bx:plus" className="fs-18 me-2" />
-                      Add New {itemName}
-                    </Button>
-                  </div>
+                  <Col xl={12}>
+                  {!isTodoPage && (
+                    <div className="d-grid mb-3">
+                      <Button type="button" onClick={() => {
+                        setEditingId('')
+                        resetForm()
+                      }}>
+                        <IconifyIcon icon="bx:plus" className="fs-18 me-2" />
+                        Add New {itemName}
+                      </Button>
+                    </div>
+                  )}
                   <div id="external-events">
-                    <br />
-                    <p className="text-muted">Click a calendar date or fill the form to create a {itemName.toLowerCase()}.</p>
-                    <Form onSubmit={saveTask} className={isTodoPage ? undefined : 'row g-3'}>
-                      <Form.Group className={isTodoPage ? 'mb-2' : 'col-lg-6'}>
-                        <Form.Label className="fw-medium">{itemName} Title</Form.Label>
-                        <Form.Control required value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={`Write ${itemName.toLowerCase()} title`} />
+                    <Form onSubmit={saveTask} className={isTodoPage ? `todo-composer-form ${showTodoDetails ? 'has-details' : 'is-minimal'}` : 'row g-3'}>
+                      <Form.Group className={isTodoPage ? 'todo-composer-field todo-composer-title' : 'col-lg-6'}>
+                        <Form.Label className={isTodoPage ? 'visually-hidden' : 'fw-medium'}>{itemName} Title</Form.Label>
+                        <Form.Control ref={isTodoPage ? todoTitleRef : undefined} required value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={isTodoPage ? 'Add a task' : `Write ${itemName.toLowerCase()} title`} />
                       </Form.Group>
                       {canAssign && (
                         <Form.Group className="col-lg-6">
                           <Form.Label>Assign to</Form.Label>
                           <Form.Select required value={form.assignedTo} onChange={(event) => setForm({ ...form, assignedTo: event.target.value })}>
                             <option value="">Select assignee</option>
-                            {users.map((person) => (
+                            {taskAssignees.map((person) => (
                               <option key={person._id} value={person._id}>
                                 {person.name} ({person.role})
                               </option>
@@ -374,32 +545,39 @@ const TODO = () => {
                           </Form.Group>
                         </>
                       )}
-                      <Form.Group className={isTodoPage ? 'mb-2' : 'col-lg-3 col-md-6'}>
+                      {(!isTodoPage || showTodoDetails) && (
+                        <>
+                          <Form.Group className={isTodoPage ? 'todo-composer-field' : 'col-lg-3 col-md-6'}>
                             <Form.Label>Deadline</Form.Label>
-                        <Form.Control type="date" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} />
-                      </Form.Group>
-                      <Form.Group className={isTodoPage ? 'mb-2' : 'col-lg-3 col-md-6'}>
-                        <Form.Label>Status</Form.Label>
-                        <Form.Select value={isTodoPage || taskStatuses.includes(form.status) ? form.status : 'To Do'} onChange={(event) => setForm({ ...form, status: event.target.value as TodoStatus | TaskStatus })}>
-                          {(isTodoPage ? todoStatuses : taskStatuses).map((status) => (
-                            <option key={status}>{status}</option>
-                          ))}
-                        </Form.Select>
-                      </Form.Group>
-                      <Form.Group className={isTodoPage ? 'mb-3' : 'col-lg-3 col-md-6'}>
-                        <Form.Label>Priority</Form.Label>
-                        <Form.Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value as TodoPriority })}>
-                          <option>Low</option>
-                          <option>Medium</option>
-                          <option>High</option>
-                          {!isTodoPage && <option>Critical</option>}
-                        </Form.Select>
-                      </Form.Group>
+                            <Form.Control type="date" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} />
+                          </Form.Group>
+                          <Form.Group className={isTodoPage ? 'todo-composer-field' : 'col-lg-3 col-md-6'}>
+                            <Form.Label>Status</Form.Label>
+                            <Form.Select value={isTodoPage || taskStatuses.includes(form.status) ? form.status : 'To Do'} onChange={(event) => setForm({ ...form, status: event.target.value as TodoStatus | TaskStatus })}>
+                              {(isTodoPage ? todoStatuses : [...editableTaskStatuses, ...(form.status === 'Done' ? ['Done'] : [])]).map((status) => (
+                                <option key={status}>{status}</option>
+                              ))}
+                            </Form.Select>
+                          </Form.Group>
+                          <Form.Group className={isTodoPage ? 'todo-composer-field' : 'col-lg-3 col-md-6'}>
+                            <Form.Label>Priority</Form.Label>
+                            <Form.Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value as TodoPriority })}>
+                              <option>Low</option>
+                              <option>Medium</option>
+                              <option>High</option>
+                              {!isTodoPage && <option>Critical</option>}
+                            </Form.Select>
+                          </Form.Group>
+                        </>
+                      )}
                       {!isTodoPage && (
                         <>
                           <Form.Group className="col-lg-3 col-md-6">
                             <Form.Label>Project</Form.Label>
-                            <Form.Control value={form.projectEpic} onChange={(event) => setForm({ ...form, projectEpic: event.target.value })} />
+                            <Form.Select value={form.project} onChange={(event) => setForm({ ...form, project: event.target.value })}>
+                              <option value="">No project</option>
+                              {projects.map((project) => <option value={project._id} key={project._id}>{project.name}{project.department?.name ? ` · ${project.department.name}` : ''}</option>)}
+                            </Form.Select>
                           </Form.Group>
                           <Form.Group className="col-lg-4">
                             <Form.Label>Labels</Form.Label>
@@ -466,9 +644,53 @@ const TODO = () => {
                           </Form.Group>
                         </>
                       )}
-                      <div className={isTodoPage ? 'd-flex gap-2' : 'col-12 d-flex gap-2'}>
+                      {isTodoPage && showTodoDetails && (
+                        <Form.Group className="todo-composer-attachments">
+                          <DropzoneFormInput
+                            label="Attachments (optional)"
+                            labelClassName="form-label"
+                            iconProps={{ icon: 'bx:cloud-upload', height: 30, width: 30 }}
+                            text="Attach files"
+                            helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
+                            showPreview={false}
+                            onFileUpload={uploadFiles}
+                          />
+                          {uploading && (
+                            <div className="text-muted fs-13 mt-2">
+                              <Spinner className="spinner-border-sm me-2" tag="span" />
+                              Uploading attachments... {uploadProgress}%
+                            </div>
+                          )}
+                          {form.attachments.map((file) => (
+                            <div className="d-flex align-items-center justify-content-between border rounded p-2 mt-2 fs-13" key={file.key}>
+                              {file.url ? (
+                                <a className="text-truncate me-2" href={file.url} target="_blank" rel="noreferrer">{attachmentName(file)}</a>
+                              ) : (
+                                <span className="text-truncate me-2">{attachmentName(file)}</span>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="link"
+                                className="text-danger p-0"
+                                aria-label={`Remove ${attachmentName(file)}`}
+                                onClick={() => setForm((value) => ({ ...value, attachments: value.attachments.filter((item) => item.key !== file.key) }))}
+                              >
+                                <IconifyIcon icon="bx:x" />
+                              </Button>
+                            </div>
+                          ))}
+                        </Form.Group>
+                      )}
+                      <div className={isTodoPage ? 'todo-composer-actions d-flex gap-2' : 'col-12 d-flex gap-2'}>
+                        {isTodoPage && (
+                          <Button type="button" variant="link" className="text-decoration-none px-2" onClick={() => setShowTodoDetails((visible) => !visible)}>
+                            <IconifyIcon icon="bx:slider-alt" className="me-1" />
+                            {showTodoDetails ? 'Fewer details' : 'Details'}
+                          </Button>
+                        )}
                         <Button type="submit" className="text-nowrap" disabled={uploading}>
-                          {uploading ? 'Uploading...' : editingId ? `Update ${itemName}` : `Create ${itemName}`}
+                          {uploading ? 'Uploading...' : editingId ? `Update ${itemName}` : isTodoPage ? 'Add task' : `Create ${itemName}`}
                         </Button>
                         {editingId && (
                           <Button type="button" variant="light" onClick={() => {
@@ -480,33 +702,8 @@ const TODO = () => {
                         )}
                       </div>
                     </Form>
-                    <div className="external-event pb-1 bg-soft-primary text-primary mt-3">
-                      <IconifyIcon icon="bxs:circle" className="me-2 vertical-middle" />
-                      {visibleTodos.length} Total {itemName}s
-                    </div>
-                    <div className="external-event pb-1 bg-soft-success text-success">
-                      <IconifyIcon icon="bxs:circle" className="me-2 vertical-middle" />
-                      {completedTodos.length} Completed {itemName}s
-                    </div>
                   </div>
                 </Col>
-
-                  {isTodoPage && <Col xl={9}>
-                    <div className="mt-4 mt-lg-0">
-                      <FullCalendar
-                        initialView="dayGridMonth"
-                        plugins={[dayGridPlugin, interactionPlugin, timeGridPlugin, listPlugin, bootstrapPlugin]}
-                        themeSystem="bootstrap"
-                        buttonText={{ today: 'Today', month: 'Month', week: 'Week', day: 'Day', list: 'List', prev: 'Prev', next: 'Next' }}
-                        headerToolbar={{ left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,timeGridDay,listMonth' }}
-                        dayMaxEventRows={2}
-                        selectable
-                        events={calendarEvents}
-                        dateClick={onDateClick}
-                        eventClick={onEventClick}
-                      />
-                    </div>
-                  </Col>}
                 </Row>
               </CardBody>
             </Card>
@@ -514,19 +711,20 @@ const TODO = () => {
         </Col>
       </Row>
 
-      <Card>
-        <CardBody>
-          <div className="d-flex align-items-center justify-content-between gap-3 flex-wrap mb-3">
+      <Card className={isTodoPage ? 'todo-list-card border-0' : undefined}>
+        {(!isTodoPage || error) && (
+        <CardBody className={isTodoPage ? 'pb-0' : undefined}>
+          {!isTodoPage && <div className="d-flex align-items-center justify-content-between gap-3 flex-wrap mb-3">
             <div>
               <h4 className="card-title mb-1">{pageTitle}</h4>
-              <div className="text-muted">{isTodoPage ? `${user?.name || 'User'} task list` : canAssign ? 'Team task ownership and deadlines' : 'Tasks assigned to you'}</div>
+              <div className="text-muted">{panelDescription}</div>
             </div>
             <Badge bg="light" text="dark">
               {visibleTodos.length} {itemName.toLowerCase()}s
             </Badge>
-          </div>
+          </div>}
           {error && <Alert variant="danger">{error}</Alert>}
-          <div className="d-flex gap-2 flex-wrap">
+          {!isTodoPage && <div className="d-flex gap-2 flex-wrap">
             <div style={{ flex: '1 1 280px' }}>
               <div className="search-bar">
                 <span>
@@ -548,6 +746,24 @@ const TODO = () => {
               </div>
             )}
             {!isTodoPage && (
+              <div style={{ flex: '1 1 240px' }}>
+                <Form.Select value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)}>
+                  <option value="">All creators</option>
+                  {users.map((person) => (
+                    <option key={person._id} value={person._id}>{person.name}</option>
+                  ))}
+                </Form.Select>
+              </div>
+            )}
+            {!isTodoPage && (isAdminPanel || isDirectorPanel) && (
+              <div style={{ flex: '1 1 240px' }}>
+                <Form.Select value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
+                  <option value="">All manager teams</option>
+                  {managers.map((manager) => <option key={manager._id} value={manager._id}>{manager.name}'s team</option>)}
+                </Form.Select>
+              </div>
+            )}
+            {!isTodoPage && (
               <div style={{ flex: '1 1 190px' }}>
                 <Form.Select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
                   <option value="">All groups</option>
@@ -555,6 +771,16 @@ const TODO = () => {
                     <option key={group} value={group}>
                       {group}
                     </option>
+                  ))}
+                </Form.Select>
+              </div>
+            )}
+            {!isTodoPage && (
+              <div style={{ flex: '1 1 220px' }}>
+                <Form.Select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+                  <option value="">All projects</option>
+                  {projects.map((project) => (
+                    <option key={project._id} value={project._id}>{project.name}</option>
                   ))}
                 </Form.Select>
               </div>
@@ -584,45 +810,147 @@ const TODO = () => {
             <div style={{ flex: '0 1 170px' }}>
               <Form.Control type="date" value={toDateFilter} onChange={(event) => setToDateFilter(event.target.value)} aria-label="To deadline" />
             </div>
-          </div>
+            {filtersActive && (
+              <Button variant="light" type="button" onClick={clearFilters} className="todo-clear-filters">
+                Clear filters
+              </Button>
+            )}
+          </div>}
         </CardBody>
+        )}
+        {isTodoPage ? (
+          <div className="todo-simple-list">
+            {loading && (
+              <div className="todo-simple-loading">
+                <Spinner className="spinner-border-sm me-2" tag="span" />
+                <span className="text-muted">Loading todos...</span>
+              </div>
+            )}
+            {!loading && visibleTodos.map((todo) => {
+              const completed = todo.status === 'Completed' || todo.status === 'Done'
+              return (
+                <div className={`todo-simple-row ${completed ? 'is-completed' : ''}`} key={todo._id}>
+                  <Form.Check
+                    type="checkbox"
+                    checked={completed}
+                    aria-label={`Mark ${todo.title} complete`}
+                    onChange={(event) => updateStatus(todo, event.target.checked ? 'Completed' : 'Pending')}
+                  />
+                  <button type="button" className="todo-simple-title" onClick={() => editTask(todo)}>
+                    <span>{todo.title}</span>
+                    {isOverdue(todo) && <small className="text-danger">Overdue</small>}
+                  </button>
+                  <div className="todo-simple-meta">
+                    {todo.dueDate && (
+                      <span className={isOverdue(todo) ? 'text-danger' : 'text-muted'}>
+                        <IconifyIcon icon="bx:calendar" className="me-1" />
+                        {new Date(todo.dueDate).toLocaleDateString()}
+                      </span>
+                    )}
+                    <Badge bg={priorityColor(todo.priority)} pill>{todo.priority}</Badge>
+                  </div>
+                  <div className="todo-simple-actions">
+                    <Button variant="link" size="sm" onClick={() => editTask(todo)} aria-label={`Edit ${todo.title}`}>
+                      <IconifyIcon icon="bx:edit" />
+                    </Button>
+                    <Button variant="link" size="sm" onClick={() => setDeleteTarget(todo)} aria-label={`Delete ${todo.title}`}>
+                      <IconifyIcon icon="bx:trash" />
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+            {!loading && !visibleTodos.length && (
+              <div className="todo-simple-empty">
+                <IconifyIcon icon="bx:calendar" />
+                <h4>Focus on your day</h4>
+                <p>Get things done with My Day, one task at a time.</p>
+                <Button type="button" size="sm" onClick={focusTodoComposer}>Add a task</Button>
+              </div>
+            )}
+          </div>
+        ) : isApprovalRequiredPage ? (
         <div className="table-responsive table-centered">
-          <Table hover className="mb-0 align-middle" style={{ minWidth: 1280 }}>
+          <Table hover className="mb-0 align-middle" style={{ minWidth: 860 }}>
             <thead className="bg-light bg-opacity-50">
               <tr>
-                <th className="border-0 py-2 text-center" style={{ width: 48 }}>Done</th>
-                {!isTodoPage && <th className="border-0 py-2" style={{ width: 120 }}>Ticket</th>}
+                <th className="border-0 py-2" style={{ width: 120 }}>Task ID</th>
+                <th className="border-0 py-2">Task summary</th>
+                <th className="border-0 py-2" style={{ width: 220 }}>Submitted</th>
+                <th className="border-0 py-2 text-center" style={{ width: 290 }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && <tr><td colSpan={4} className="text-center py-5"><Spinner className="spinner-border-sm me-2" tag="span" />Loading approval tasks...</td></tr>}
+              {!loading && visibleTodos.map((todo) => (
+                <tr key={todo._id}>
+                  <td><Badge bg="light" text="dark">{todo.ticketNumber || '-'}</Badge></td>
+                  <td style={{ whiteSpace: 'normal' }}>
+                    <div className="fw-medium">{todo.title}</div>
+                    {todo.description && <div className="text-muted fs-13">{todo.description}</div>}
+                  </td>
+                  <td>
+                    <div>{personObject(todo.submittedForReviewBy)?.name || 'Assignee'}</div>
+                    <div className="text-muted fs-13">{todo.submittedForReviewAt ? new Date(todo.submittedForReviewAt).toLocaleString() : '-'}</div>
+                  </td>
+                  <td>
+                    <div className="d-flex justify-content-center gap-2 flex-wrap">
+                      <Button size="sm" variant="success" onClick={() => approveTask(todo)} disabled={reviewSavingId === todo._id}>{reviewSavingId === todo._id ? 'Saving...' : 'Approve'}</Button>
+                      <Button size="sm" variant="outline-danger" onClick={() => { setDeclineTarget(todo); setDeclineComment('') }} disabled={reviewSavingId === todo._id}>Decline</Button>
+                      <Link to={`/tasks/${todo._id}`} className="btn btn-sm btn-outline-primary">View task</Link>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+        ) : (
+        <div className="table-responsive table-centered">
+          <Table hover className="mb-0 align-middle" style={{ minWidth: isTodoPage ? 760 : 1640 }}>
+            <thead className="bg-light bg-opacity-50">
+              <tr>
+                {isTodoPage && <th className="border-0 py-2 text-center" style={{ width: 48 }}>Done</th>}
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 120 }}>Task ID</th>}
                 <th className="border-0 py-2" style={{ minWidth: 360 }}>{itemName}</th>
-                <th className="border-0 py-2" style={{ width: 170 }}>Assignee</th>
-                <th className="border-0 py-2" style={{ width: 180 }}>Created on</th>
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Task Owner</th>}
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Assigned Manager</th>}
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Team Lead</th>}
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Current Assignee</th>}
+                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Created on</th>}
                 <th className="border-0 py-2" style={{ width: 160 }}>Deadline</th>
                 <th className="border-0 py-2" style={{ width: 130 }}>Status</th>
                 <th className="border-0 py-2" style={{ width: 130 }}>Priority</th>
-                <th className="border-0 py-2 text-center" style={{ width: 80 }}>View</th>
-                <th className="border-0 py-2 text-center" style={{ width: 80 }}>Update</th>
-                <th className="border-0 py-2 text-center" style={{ width: 80 }}>Delete</th>
+                {!isTodoPage && <th className="border-0 py-2 text-center" style={{ width: 80 }}>View</th>}
+                {(isTodoPage || !isAssignedToMePage) && <th className="border-0 py-2 text-center" style={{ width: isTodoPage ? 110 : 80 }}>{isTodoPage ? 'Actions' : 'Update'}</th>}
+                {!isTodoPage && !isAssignedToMePage && <th className="border-0 py-2 text-center" style={{ width: 80 }}>Delete</th>}
               </tr>
             </thead>
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={isTodoPage ? 10 : 11} className="text-center py-5">
+                  <td colSpan={isTodoPage ? 6 : isAssignedToMePage ? 11 : 13} className="text-center py-5">
                     <Spinner className="spinner-border-sm me-2" tag="span" />
                     <span className="text-muted">Loading {itemName.toLowerCase()}s...</span>
                   </td>
                 </tr>
               )}
               {!loading &&
-                visibleTodos.map((todo) => (
+                visibleTodos.map((todo) => {
+                  const hierarchy = taskHierarchy(todo)
+                  const currentAssignee = personObject(todo.assignee)
+                  const currentAssigneeId = personId(todo.assignee)
+
+                  return (
                   <tr key={todo._id}>
-                    <td className="text-center">
+                    {isTodoPage && <td className="text-center">
                       <Form.Check
                         type="checkbox"
                         checked={todo.status === 'Completed' || todo.status === 'Done'}
                         aria-label={`Mark ${todo.title} complete`}
                         onChange={(event) => updateStatus(todo, event.target.checked ? 'Completed' : 'Pending')}
                       />
-                    </td>
+                    </td>}
                     {!isTodoPage && (
                       <td>
                         <Badge bg="light" text="dark">{todo.ticketNumber || '-'}</Badge>
@@ -639,31 +967,48 @@ const TODO = () => {
                         </div>
                       )}
                     </td>
-                    <td>
-                      {canAssign && !isTodoPage ? (
+                    {!isTodoPage && <td>{personCell(personObject(todo.accountableOwner) || personObject(todo.createdBy))}</td>}
+                    {!isTodoPage && <td>{personCell(hierarchy.manager)}</td>}
+                    {!isTodoPage && <td>{personCell(hierarchy.teamLead)}</td>}
+                    {!isTodoPage && <td>
+                      {canAssign && canReassignTask(todo) ? (
                         <Form.Select size="sm" value={personId(todo.assignee) || ''} onChange={(event) => reassignTask(todo, event.target.value)}>
-                          {users.map((person) => (
+                          {currentAssignee && !taskAssignees.some((person) => person._id === currentAssigneeId) && (
+                            <option value={currentAssigneeId} disabled>{currentAssignee.name} ({currentAssignee.role})</option>
+                          )}
+                          {taskAssignees.map((person) => (
                             <option key={person._id} value={person._id}>
                               {person.name}
                             </option>
                           ))}
                         </Form.Select>
                       ) : (
-                        personName(todo.assignee || todo.assignedTo) || user?.name || '-'
+                        personCell(hierarchy.assignee) || user?.name || '-'
                       )}
-                    </td>
-                    <td>{todo.createdAt ? new Date(todo.createdAt).toLocaleString() : '-'}</td>
+                    </td>}
+                    {!isTodoPage && <td>{todo.createdAt ? new Date(todo.createdAt).toLocaleString() : '-'}</td>}
                     <td>
-                      {todo.dueDate ? new Date(todo.dueDate).toLocaleDateString() : '-'}
+                      {!isTodoPage ? (
+                        <Form.Control
+                          size="sm"
+                          type="date"
+                          value={todo.dueDate?.slice(0, 10) || ''}
+                          disabled
+                          aria-label={`Change deadline for ${todo.title}`}
+                          title="Deadline is locked after task creation"
+                        />
+                      ) : (
+                        todo.dueDate ? new Date(todo.dueDate).toLocaleDateString() : '-'
+                      )}
                       {isOverdue(todo) && <Badge bg="danger" className="ms-2">Exceeded Deadline</Badge>}
                     </td>
                     <td>
                       {!isTodoPage ? (
-                        <Form.Select size="sm" value={todo.status} onChange={(event) => updateStatus(todo, event.target.value as TaskStatus)}>
-                          {taskStatuses.map((status) => (
-                            <option key={status}>{status}</option>
-                          ))}
-                        </Form.Select>
+                        isReviewDeclined(todo) ? <Badge bg="danger">Declined</Badge> : todo.status === 'Review' || !canEditTask(todo) ? <Badge bg="warning" text="dark">{taskStatusLabel(todo.status)}</Badge> : (
+                          <Form.Select size="sm" value={todo.status} onChange={(event) => updateStatus(todo, event.target.value as TaskStatus)}>
+                            {editableTaskStatuses.filter((status) => status !== 'Review').map((status) => <option key={status}>{status}</option>)}
+                          </Form.Select>
+                        )
                       ) : (
                         <Badge bg={statusVariant(todo.status)}>{todo.status}</Badge>
                       )}
@@ -671,7 +1016,7 @@ const TODO = () => {
                     </td>
                     <td className={`text-${priorityColor(todo.priority)}`}>
                       {!isTodoPage ? (
-                        <Form.Select size="sm" value={todo.priority} onChange={(event) => updatePriority(todo, event.target.value as TodoPriority)}>
+                        <Form.Select size="sm" disabled value={todo.priority} title="Priority is locked after task creation">
                           <option>Low</option>
                           <option>Medium</option>
                           <option>High</option>
@@ -684,7 +1029,7 @@ const TODO = () => {
                         </>
                       )}
                     </td>
-                    <td className="text-center">
+                    {!isTodoPage && <td className="text-center">
                       {!isTodoPage ? (
                         <Link to={`/tasks/${todo._id}`} className="btn btn-soft-primary btn-sm text-nowrap">
                           View
@@ -692,31 +1037,44 @@ const TODO = () => {
                       ) : (
                         '-'
                       )}
-                    </td>
-                    <td className="text-center">
+                    </td>}
+                    {(isTodoPage || !isAssignedToMePage) && <td className="text-center">
                       {isTodoPage ? (
-                        <Button variant="soft-secondary" size="sm" onClick={() => editTask(todo)}>
-                          <IconifyIcon icon="bx:edit" className="fs-16" />
-                        </Button>
-                      ) : (
+                        <div className="d-inline-flex gap-1">
+                          <Button variant="soft-secondary" size="sm" onClick={() => editTask(todo)} aria-label={`Edit ${todo.title}`}>
+                            <IconifyIcon icon="bx:edit" className="fs-16" />
+                          </Button>
+                          <Button variant="soft-danger" size="sm" type="button" onClick={() => setDeleteTarget(todo)} aria-label={`Delete ${todo.title}`}>
+                            <IconifyIcon icon="bx:trash" className="fs-16" />
+                          </Button>
+                        </div>
+                      ) : canEditTask(todo) ? (
                         <Link to={`/tasks/${todo._id}/edit`} className="btn btn-soft-secondary btn-sm">
                           <IconifyIcon icon="bx:edit" className="fs-16" />
                         </Link>
+                      ) : (
+                        <span className="text-muted">—</span>
                       )}
-                    </td>
-                    <td className="text-center">
-                      {isTodoPage || canAssign ? (
+                    </td>}
+                    {!isTodoPage && !isAssignedToMePage && <td className="text-center">
+                      {isCreatedByMePage ? (
+                        <Button variant="soft-danger" size="sm" type="button" onClick={() => confirmTaskDeletion(todo)} aria-label={`Delete ${todo.title}`}>
+                          <IconifyIcon icon="bx:trash" className="fs-16" />
+                        </Button>
+                      ) : canDelete ? (
                         <Button variant="soft-danger" size="sm" type="button" onClick={() => setDeleteTarget(todo)}>
                           <IconifyIcon icon="bx:trash" className="fs-16" />
                         </Button>
                       ) : '-'}
-                    </td>
+                    </td>}
                   </tr>
-                ))}
+                  )
+                })}
             </tbody>
           </Table>
         </div>
-        {!loading && !visibleTodos.length && (
+        )}
+        {!isTodoPage && !loading && !visibleTodos.length && (
           <div className="p-3">
             <Alert variant="info" className="mb-0">
               No {itemName.toLowerCase()}s found
@@ -726,12 +1084,29 @@ const TODO = () => {
       </Card>
       <DeleteConfirmModal
         show={!!deleteTarget}
-        title={`Delete ${itemName.toLowerCase()}?`}
+        title={isTodoPage ? 'Delete todo?' : 'Archive task?'}
         itemName={deleteTarget?.title}
+        message={isTodoPage ? undefined : 'This task will be archived and retained with its history.'}
+        confirmLabel={isTodoPage ? undefined : 'Archive task'}
         confirming={deleting}
         onCancel={() => setDeleteTarget(undefined)}
         onConfirm={deleteTask}
       />
+      <Modal show={Boolean(declineTarget)} onHide={() => !reviewSavingId && setDeclineTarget(undefined)} centered>
+        <Form onSubmit={declineTask}>
+          <Modal.Header closeButton={!reviewSavingId}><Modal.Title>Decline task</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p className="text-muted">Explain what must be completed before “{declineTarget?.title}” can be submitted again.</p>
+            <Form.Group>
+              <Form.Label>Decline note</Form.Label>
+              <Form.Control required as="textarea" rows={4} value={declineComment} onChange={(event) => setDeclineComment(event.target.value)} placeholder="List the missing criteria or corrections required" />
+              <Form.Text className="text-muted">Attachments are not available for approval decisions.</Form.Text>
+            </Form.Group>
+          </Modal.Body>
+          <Modal.Footer><Button variant="light" type="button" onClick={() => setDeclineTarget(undefined)} disabled={Boolean(reviewSavingId)}>Cancel</Button><Button variant="danger" type="submit" disabled={!declineComment.trim() || Boolean(reviewSavingId)}>{reviewSavingId ? 'Declining...' : 'Decline task'}</Button></Modal.Footer>
+        </Form>
+      </Modal>
+      </div>
     </>
   )
 }

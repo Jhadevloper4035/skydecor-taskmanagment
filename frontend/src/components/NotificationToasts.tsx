@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { toast } from 'react-toastify'
 
 import { apiFetch } from '@/helpers/api'
+import { subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
 
 type AppNotification = {
@@ -13,15 +14,28 @@ type AppNotification = {
 const NotificationToasts = () => {
   const token = useAuthStore((state) => state.token)
   const shown = useRef(new Set<string>())
+  const loadVersion = useRef(0)
+  const initialized = useRef(false)
 
   useEffect(() => {
-    if (!token) return
+    if (!token) {
+      initialized.current = false
+      shown.current.clear()
+      return
+    }
     let stopped = false
 
     const load = async () => {
+      const version = ++loadVersion.current
       try {
         const res = await apiFetch<{ data: AppNotification[] }>('/notifications/unread', { token })
-        if (stopped) return
+        if (stopped || version !== loadVersion.current) return
+
+        if (!initialized.current) {
+          res.data.forEach((item) => shown.current.add(item._id))
+          initialized.current = true
+          return
+        }
 
         res.data.forEach((item) => {
           if (shown.current.has(item._id)) return
@@ -33,11 +47,24 @@ const NotificationToasts = () => {
       }
     }
 
+    const unsubscribe = subscribeToNotificationsRead((ids, all) => {
+      if (all) {
+        loadVersion.current += 1
+        shown.current.forEach((id) => toast.dismiss(id))
+        shown.current.clear()
+        return
+      }
+      ids.forEach((id) => {
+        shown.current.add(id)
+        toast.dismiss(id)
+      })
+    })
     load()
     const timer = window.setInterval(load, 15000)
     return () => {
       stopped = true
       window.clearInterval(timer)
+      unsubscribe()
     }
   }, [token])
 

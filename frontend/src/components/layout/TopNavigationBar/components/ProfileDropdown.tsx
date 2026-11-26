@@ -33,6 +33,10 @@ const ProfileDropdown = () => {
           <IconifyIcon icon="bx:user-circle" className="text-muted fs-18 align-middle me-1" />
           <span className="align-middle">Profile</span>
         </DropdownItem>
+        <DropdownItem as={Link} to="/pages/change-password">
+          <IconifyIcon icon="bx:key" className="text-muted fs-18 align-middle me-1" />
+          <span className="align-middle">Change Password</span>
+        </DropdownItem>
         <DropdownItem as={Link} to="/apps/chat">
           <IconifyIcon icon="bx:message-dots" className="text-muted fs-18 align-middle me-1" />
           <span className="align-middle">Messages</span>

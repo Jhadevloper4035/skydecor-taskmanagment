@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router-dom'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { apiFetch } from '@/helpers/api'
 import { findAllParent, findMenuItem, getMenuItemFromURL } from '@/helpers/menu'
+import { subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
 import type { MenuItemType, SubMenus } from '@/types/menu'
 
@@ -185,7 +186,11 @@ const AppMenu = ({ menuItems }: AppMenuProps) => {
   useEffect(() => {
     loadNotificationCount().catch(() => setNotificationCount(0))
     const timer = window.setInterval(() => loadNotificationCount().catch(() => setNotificationCount(0)), 15000)
-    return () => window.clearInterval(timer)
+    const unsubscribe = subscribeToNotificationsRead(() => loadNotificationCount().catch(() => setNotificationCount(0)))
+    return () => {
+      window.clearInterval(timer)
+      unsubscribe()
+    }
   }, [loadNotificationCount])
 
   return (

@@ -8,8 +8,8 @@ const CreateTask = () => (
   <>
     <PageBreadcrumb subName="Task Management" title="Create Task" />
     <PageMetaData title="Create Task" />
-    <Row>
-      <Col>
+    <Row className="justify-content-center">
+      <Col xl={11} xxl={10}>
         <TaskCreateCard />
       </Col>
     </Row>

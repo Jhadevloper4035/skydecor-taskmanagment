@@ -1,9 +1,23 @@
 import { User } from '../models/user.model.js';
-import { verifyPassword } from '../services/password.service.js';
-import { createSession, rotateSession, revokeSession } from '../services/auth-session.service.js';
+import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
+import { createPasswordResetCode, hashPassword, hashPasswordResetCode, verifyPassword, verifyPasswordResetCode } from '../services/password.service.js';
+import { createSession, revokeAllSessions, rotateSession, revokeSession } from '../services/auth-session.service.js';
+import { sendPasswordResetOtp } from '../services/notification.service.js';
+import { env } from '../config/env.js';
+import { recordAudit } from '../services/audit.service.js';
 import { verifyAccessToken } from '../services/token.service.js';
 
 const REFRESH_COOKIE = 'sales_crm_refresh';
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+
+function validEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 254;
+}
+
+function validNewPassword(value) {
+  return typeof value === 'string' && value.length >= 8 && value.length <= 128;
+}
 
 function cookieOptions(expiresAt) {
   return {
@@ -107,4 +121,92 @@ export async function logout(req, res) {
   clearRefreshCookie(res);
   logAuth('auth.logout', req);
   return res.json({ data: { ok: true } });
+}
+
+export async function requestPasswordReset(req, res) {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!validEmail(email)) {
+    return res.status(400).json({ error: { message: 'Enter a valid email address' } });
+  }
+  if (!env.email.enabled) {
+    return res.status(503).json({ error: { message: 'Password reset email is not configured' } });
+  }
+
+  const user = await User.findOne({ email, status: 'active' });
+  if (!user) {
+    return res.json({ data: { message: 'If an active account uses this email, a reset code has been sent.' } });
+  }
+
+  const code = createPasswordResetCode();
+  await PasswordResetOtp.findOneAndUpdate(
+    { user: user._id },
+    { $set: { codeHash: hashPasswordResetCode(code), attempts: 0, expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS) } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+  );
+
+  if (!(await sendPasswordResetOtp(user.email, code))) {
+    logAuth('auth.password_reset.email_failed', req, { userId: String(user._id) });
+    return res.status(502).json({ error: { message: 'Unable to send a reset email. Try again later.' } });
+  }
+
+  logAuth('auth.password_reset.requested', req, { userId: String(user._id) });
+  return res.json({ data: { message: 'If an active account uses this email, a reset code has been sent.' } });
+}
+
+export async function resetPassword(req, res) {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').trim();
+  const password = req.body?.password;
+  if (!validEmail(email) || !/^\d{6}$/.test(code) || !validNewPassword(password)) {
+    return res.status(400).json({ error: { message: 'Enter your email, the six-digit code, and a password of 8 to 128 characters' } });
+  }
+
+  const user = await User.findOne({ email, status: 'active' });
+  const now = new Date();
+  const otp = user && await PasswordResetOtp.findOne({ user: user._id, expiresAt: { $gt: now } }).select('+codeHash');
+  if (!user || !otp || otp.attempts >= PASSWORD_RESET_MAX_ATTEMPTS || !verifyPasswordResetCode(code, otp.codeHash)) {
+    if (otp && otp.attempts < PASSWORD_RESET_MAX_ATTEMPTS) {
+      await PasswordResetOtp.updateOne({ _id: otp._id, attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS } }, { $inc: { attempts: 1 } });
+    }
+    logAuth('auth.password_reset.failed', req);
+    return res.status(400).json({ error: { message: 'The reset code is invalid or expired' } });
+  }
+
+  const consumedOtp = await PasswordResetOtp.findOneAndDelete({
+    _id: otp._id,
+    codeHash: hashPasswordResetCode(code),
+    expiresAt: { $gt: now },
+  });
+  if (!consumedOtp) {
+    return res.status(400).json({ error: { message: 'The reset code is invalid or expired' } });
+  }
+
+  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now } });
+  await revokeAllSessions(user._id);
+  await recordAudit('user', user._id, 'password-reset', user._id, 'Password reset verified by email OTP');
+  clearRefreshCookie(res);
+  logAuth('auth.password_reset.completed', req, { userId: String(user._id) });
+  return res.json({ data: { message: 'Password changed. Sign in with your new password.' } });
+}
+
+export async function changePassword(req, res) {
+  const currentPassword = req.body?.currentPassword;
+  const password = req.body?.password;
+  if (typeof currentPassword !== 'string' || !validNewPassword(password)) {
+    return res.status(400).json({ error: { message: 'Enter your current password and a new password of 8 to 128 characters' } });
+  }
+
+  const user = await User.findById(req.user._id).select('+passwordHash');
+  if (!user || user.status !== 'active' || !(await verifyPassword(currentPassword, user.passwordHash))) {
+    logAuth('auth.password_change.failed', req, { userId: String(req.user._id) });
+    return res.status(400).json({ error: { message: 'Current password is incorrect' } });
+  }
+
+  const now = new Date();
+  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now } });
+  await revokeAllSessions(user._id);
+  await recordAudit('user', user._id, 'password-changed', user._id, 'Password changed after current password verification');
+  clearRefreshCookie(res);
+  logAuth('auth.password_change.completed', req, { userId: String(user._id) });
+  return res.json({ data: { message: 'Password changed. Sign in with your new password.' } });
 }

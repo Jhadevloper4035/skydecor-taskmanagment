@@ -8,8 +8,12 @@ export type CreateUserPayload = {
   name: string
   email: string
   phone: string
+  designation?: string
   password: string
   role: UserType['role']
+  manager?: string
+  additionalDirectors?: string[]
+  reportingTo?: string[]
   status: UserType['status']
   timezone: string
 }
@@ -29,9 +33,12 @@ type UserManagementStore = {
   clearUsers: () => void
   fetchRoles: () => Promise<RoleType[]>
   createRole: (name: string) => Promise<RoleType>
+  updateRole: (id: string, label: string) => Promise<RoleType>
+  deleteRole: (id: string) => Promise<void>
   fetchUsers: () => Promise<UserType[]>
+  fetchHierarchyUsers: () => Promise<UserType[]>
   createUser: (payload: CreateUserPayload) => Promise<UserType>
-  updateUser: (id: string, patch: Partial<UserType> & { password?: string }) => Promise<UserType>
+  updateUser: (id: string, patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null }) => Promise<UserType>
 }
 
 const authedFetch = <T>(path: string, options: RequestInit = {}) => {
@@ -61,6 +68,18 @@ export const useUserManagementStore = create<UserManagementStore>()(
         set((state) => ({ roles: state.roles.some((role) => role.name === res.data.name) ? state.roles : [...state.roles, res.data] }), false, 'roles/create:success')
         return res.data
       },
+      updateRole: async (id, label) => {
+        const res = await authedFetch<{ data: RoleType }>(`/roles/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ label }),
+        })
+        set((state) => ({ roles: state.roles.map((role) => (role._id === id ? res.data : role)) }), false, 'roles/update:success')
+        return res.data
+      },
+      deleteRole: async (id) => {
+        await authedFetch<void>(`/roles/${id}`, { method: 'DELETE' })
+        set((state) => ({ roles: state.roles.filter((role) => role._id !== id) }), false, 'roles/delete:success')
+      },
       fetchUsers: async () => {
         set({ loading: true, error: undefined }, false, 'users/fetch:start')
         try {
@@ -70,6 +89,18 @@ export const useUserManagementStore = create<UserManagementStore>()(
         } catch (e) {
           const message = e instanceof Error ? e.message : 'Unable to load users'
           set({ loading: false, error: message }, false, 'users/fetch:error')
+          throw e
+        }
+      },
+      fetchHierarchyUsers: async () => {
+        set({ loading: true, error: undefined }, false, 'users/fetchHierarchy:start')
+        try {
+          const res = await authedFetch<{ data: UserType[] }>('/users/hierarchy')
+          set({ users: res.data, loading: false }, false, 'users/fetchHierarchy:success')
+          return res.data
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Unable to load team hierarchy'
+          set({ loading: false, error: message }, false, 'users/fetchHierarchy:error')
           throw e
         }
       },

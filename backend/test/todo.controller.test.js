@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import mongoose from 'mongoose';
+import { createAttachmentToken } from '../src/services/upload.service.js';
 import { createTodo, listTodoAssignees, listTodos, updateTodo } from '../src/controllers/todo.controller.js';
 import { Todo } from '../src/models/todo.model.js';
 import { User } from '../src/models/user.model.js';
@@ -83,6 +84,44 @@ test('admin can assign todo to any active user', async () => {
     assert.equal(saved.title, 'Call client');
     assert.equal(String(saved.assignedTo), String(assigneeId));
     assert.equal(String(saved.createdBy), String(adminId));
+  } finally {
+    Todo.prototype.save = originalSave;
+    Todo.prototype.populate = originalPopulate;
+  }
+});
+
+test('todo creation saves only trusted uploaded attachments', async () => {
+  const adminId = new mongoose.Types.ObjectId();
+  const attachment = {
+    key: 'uploads/document/2026-11/brief.pdf',
+    contentType: 'application/pdf',
+    originalName: 'brief.pdf',
+    size: 12,
+    checksum: 'checksum',
+    attachmentToken: createAttachmentToken({ key: 'uploads/document/2026-11/brief.pdf', checksum: 'checksum' }),
+  };
+  let saved;
+  User.findOne = async () => ({ _id: adminId, status: 'active' });
+  const originalSave = Todo.prototype.save;
+  const originalPopulate = Todo.prototype.populate;
+  Todo.prototype.save = async function save() {
+    saved = this;
+  };
+  Todo.prototype.populate = async () => {};
+
+  try {
+    const response = res();
+    await createTodo(
+      {
+        user: { _id: adminId, role: 'admin' },
+        body: { title: 'Review proposal', assignedTo: adminId, attachments: [attachment, { ...attachment, key: 'outside/invalid.pdf' }] },
+      },
+      response,
+    );
+
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(saved.attachments.map((file) => file.key), ['uploads/document/2026-11/brief.pdf']);
+    assert.equal(response.body.data.attachments[0].originalName, 'brief.pdf');
   } finally {
     Todo.prototype.save = originalSave;
     Todo.prototype.populate = originalPopulate;

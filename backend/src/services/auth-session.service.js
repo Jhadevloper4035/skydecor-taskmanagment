@@ -61,7 +61,7 @@ export async function rotateSession(refreshToken, req) {
   const session = await AuthSession.findOneAndUpdate(
     { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
     { revokedAt: now, replacedBy: newTokenHash },
-    { new: true },
+    { returnDocument: 'after' },
   ).populate('user');
 
   if (!session) {
@@ -98,7 +98,7 @@ export async function revokeSession(refreshToken, claims) {
     const session = await AuthSession.findOneAndUpdate(
       { tokenHash: hashRefreshToken(refreshToken), revokedAt: null },
       { revokedAt: new Date() },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (session?.accessTokenJti) {
       await blockAccessToken({ jti: session.accessTokenJti, exp: claims?.exp || Math.floor(Date.now() / 1000) + ACCESS_TOKEN_TTL_SECONDS, sub: session.user });
@@ -106,4 +106,8 @@ export async function revokeSession(refreshToken, claims) {
   }
 
   await blockAccessToken(claims);
+}
+
+export async function revokeAllSessions(userId) {
+  await AuthSession.updateMany({ user: userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
 }

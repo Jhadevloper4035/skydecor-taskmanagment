@@ -3,6 +3,17 @@ import mongoose from 'mongoose';
 export const TODO_STATUSES = ['Pending', 'In-Progress', 'Completed'];
 export const TODO_PRIORITIES = ['Low', 'Medium', 'High'];
 
+const attachmentSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true },
+    contentType: String,
+    originalName: String,
+    size: Number,
+    checksum: String,
+  },
+  { _id: false },
+);
+
 const todoSchema = new mongoose.Schema(
   {
     title: {
@@ -11,6 +22,7 @@ const todoSchema = new mongoose.Schema(
       trim: true,
     },
     dueDate: Date,
+    attachments: [attachmentSchema],
     status: {
       type: String,
       enum: TODO_STATUSES,

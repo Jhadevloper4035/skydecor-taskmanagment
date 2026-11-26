@@ -19,7 +19,7 @@ test('user defaults to sales role', () => {
 });
 
 test('user role accepts seeded and custom roles', async () => {
-  assert.deepEqual(USER_ROLES, ['superadmin', 'admin', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit']);
+  assert.deepEqual(USER_ROLES, ['superadmin', 'admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit']);
   assert.deepEqual(USER_STATUSES, ['active', 'inactive', 'invited', 'suspended']);
   await new User({
     name: 'Asha',
@@ -72,6 +72,23 @@ test('user json never includes password hash', () => {
   });
 
   assert.equal(user.toJSON().passwordHash, undefined);
+});
+
+test('manager can retain additional director relationships', async () => {
+  const primaryDirector = new mongoose.Types.ObjectId();
+  const additionalDirector = new mongoose.Types.ObjectId();
+  const manager = new User({
+    name: 'Asha',
+    email: 'asha@example.com',
+    phone: '9876543210',
+    passwordHash: 'scrypt:salt:hash',
+    role: 'manager',
+    manager: primaryDirector,
+    additionalDirectors: [additionalDirector],
+  });
+
+  await manager.validate();
+  assert.deepEqual(manager.additionalDirectors.map(String), [String(additionalDirector)]);
 });
 
 test.after(async () => {

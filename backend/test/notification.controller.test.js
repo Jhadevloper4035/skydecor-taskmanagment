@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { listUnreadNotifications } from '../src/controllers/notification.controller.js';
+import { listFailedEmailNotifications, listNotificationHistory, listUnreadNotifications, markNotificationsRead } from '../src/controllers/notification.controller.js';
 import { Notification } from '../src/models/notification.model.js';
 import { Task } from '../src/models/task.model.js';
 
 const originalNotificationFind = Notification.find;
+const originalNotificationUpdateMany = Notification.updateMany;
 const originalTaskFind = Task.find;
 
 function res() {
   return {
+    statusCode: 200,
     body: undefined,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
     json(body) {
       this.body = body;
       return this;
@@ -19,30 +25,35 @@ function res() {
 
 afterEach(() => {
   Notification.find = originalNotificationFind;
+  Notification.updateMany = originalNotificationUpdateMany;
   Task.find = originalTaskFind;
 });
 
 test('old task-note notifications infer sender from the task note author', async () => {
   const noteTime = new Date('2026-07-31T18:15:45.000Z');
+  let notificationQuery;
   let taskQuery;
 
-  Notification.find = () => ({
-    sort() {
-      return this;
-    },
-    limit() {
-      return this;
-    },
-    lean() {
-      return Promise.resolve([
-        {
-          _id: 'notification-1',
-          createdAt: noteTime.toISOString(),
-          metadata: { type: 'task.note', taskId: 'task-1' },
-        },
-      ]);
-    },
-  });
+  Notification.find = (query) => {
+    notificationQuery = query;
+    return {
+      sort() {
+        return this;
+      },
+      limit() {
+        return this;
+      },
+      lean() {
+        return Promise.resolve([
+          {
+            _id: 'notification-1',
+            createdAt: noteTime.toISOString(),
+            metadata: { type: 'task.note', taskId: 'task-1' },
+          },
+        ]);
+      },
+    };
+  };
   Task.find = (query) => {
     taskQuery = query;
     return {
@@ -64,7 +75,92 @@ test('old task-note notifications infer sender from the task note author', async
   const response = res();
   await listUnreadNotifications({ user: { _id: 'user-1' } }, response);
 
+  assert.deepEqual(notificationQuery, { user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
   assert.deepEqual(taskQuery, { _id: { $in: ['task-1'] } });
   assert.equal(response.body.data[0].metadata.fromName, 'Rohan Mehta');
   assert.equal(response.body.data[0].metadata.fromRole, 'admin');
+});
+
+test('notification history returns recent read and unread in-app notifications for the current user', async () => {
+  let query;
+  let sort;
+  let limit;
+  Notification.find = (filter) => {
+    query = filter;
+    return {
+      sort(value) {
+        sort = value;
+        return this;
+      },
+      limit(value) {
+        limit = value;
+        return this;
+      },
+      lean() {
+        return Promise.resolve([{ _id: 'notification-1', status: 'read' }, { _id: 'notification-2', status: 'sent' }]);
+      },
+    };
+  };
+
+  const response = res();
+  await listNotificationHistory({ user: { _id: 'user-1' } }, response);
+
+  assert.deepEqual(query, { user: 'user-1', channel: 'in-app' });
+  assert.deepEqual(sort, { createdAt: -1 });
+  assert.equal(limit, 1000);
+  assert.deepEqual(response.body.data.map((item) => item.status), ['read', 'sent']);
+});
+
+test('marking notifications read only updates the current user requested notifications', async () => {
+  let query;
+  let update;
+  Notification.updateMany = async (filter, updateData) => {
+    query = filter;
+    update = updateData;
+    return { modifiedCount: 2 };
+  };
+
+  const response = res();
+  await markNotificationsRead({ user: { _id: 'user-1' }, body: { ids: ['notification-1', 'notification-2'] } }, response);
+
+  assert.deepEqual(query, { _id: { $in: ['notification-1', 'notification-2'] }, user: 'user-1' });
+  assert.equal(update.status, 'read');
+  assert.ok(update.readAt instanceof Date);
+  assert.deepEqual(response.body, { data: { modifiedCount: 2 } });
+});
+
+test('mark all read clears every unread in-app notification for the current user', async () => {
+  let query;
+  Notification.updateMany = async (filter) => {
+    query = filter;
+    return { modifiedCount: 25 };
+  };
+
+  const response = res();
+  await markNotificationsRead({ user: { _id: 'user-1' }, body: { all: true } }, response);
+
+  assert.deepEqual(query, { user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
+  assert.equal(response.body.data.modifiedCount, 25);
+});
+
+test('only administrators can view email deliveries that exhausted retries', async () => {
+  const denied = res();
+  await listFailedEmailNotifications({ user: { _id: 'user-1', role: 'sales' } }, denied);
+  assert.equal(denied.statusCode, 403);
+
+  let query;
+  Notification.find = (filter) => {
+    query = filter;
+    return {
+      populate() { return this; },
+      sort() { return this; },
+      limit() { return this; },
+      lean() { return Promise.resolve([{ _id: 'email-1', status: 'failed' }]); },
+    };
+  };
+  const allowed = res();
+  await listFailedEmailNotifications({ user: { _id: 'admin-1', role: 'admin' } }, allowed);
+
+  assert.deepEqual(query, { channel: 'email', status: 'failed', deliveryAttempts: { $gte: 5 } });
+  assert.deepEqual(allowed.body.data, [{ _id: 'email-1', status: 'failed' }]);
 });

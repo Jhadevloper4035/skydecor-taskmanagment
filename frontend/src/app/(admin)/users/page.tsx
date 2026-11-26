@@ -1,14 +1,20 @@
 import PageMetaData from '@/components/PageTitle'
+import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import Spinner from '@/components/Spinner'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
+import { apiFetch } from '@/helpers/api'
+import { useAuthStore } from '@/store/authStore'
 import { useUserManagementStore } from '@/store/userManagementStore'
 import type { UserType } from '@/types/auth'
-import { FormEvent, useEffect, useState } from 'react'
-import { Alert, Badge, Button, Card, CardBody, Form, InputGroup, Modal, Table } from 'react-bootstrap'
+import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { Alert, Badge, Button, Card, CardBody, Col, Form, InputGroup, Modal, Row, Table } from 'react-bootstrap'
+import { Link, useSearchParams } from 'react-router-dom'
 
 const privilegedRoles = ['superadmin', 'admin']
+const nonReportingRoles = [...privilegedRoles, 'director']
 const statuses = ['active', 'inactive', 'invited', 'suspended'] as const
+type Department = { _id: string; name: string; code: string; manager?: string | Pick<UserType, '_id' | 'name'> }
 
 const roleBadge = (role: UserType['role']) => {
   if (role === 'superadmin') return 'danger'
@@ -23,18 +29,36 @@ const statusBadge = (status: UserType['status']) => {
   return 'secondary'
 }
 
+const isInManagerBranch = (person: UserType, managerId: string, users: UserType[]) => {
+  if (person._id === managerId) return true
+  let parentId = person.manager
+  const visited = new Set<string>()
+  while (parentId && !visited.has(parentId)) {
+    if (parentId === managerId) return true
+    visited.add(parentId)
+    parentId = users.find((item) => item._id === parentId)?.manager
+  }
+  return false
+}
+
 const emptyEditForm = {
   name: '',
   email: '',
   phone: '',
+  designation: '',
   role: 'sales' as UserType['role'],
+  manager: '',
+  additionalDirectors: [] as string[],
+  reportingTo: [] as string[],
   status: 'active' as UserType['status'],
   timezone: 'UTC',
   password: '',
 }
 
 const UsersPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuthContext()
+  const token = useAuthStore((state) => state.token)
   const users = useUserManagementStore((state) => state.users)
   const loading = useUserManagementStore((state) => state.loading)
   const storeError = useUserManagementStore((state) => state.error)
@@ -42,36 +66,98 @@ const UsersPage = () => {
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const roles = useUserManagementStore((state) => state.roles)
   const fetchRoles = useUserManagementStore((state) => state.fetchRoles)
-  const createRoleInStore = useUserManagementStore((state) => state.createRole)
   const updateUserInStore = useUserManagementStore((state) => state.updateUser)
   const [editingUser, setEditingUser] = useState<UserType | null>(null)
   const [editForm, setEditForm] = useState(emptyEditForm)
-  const [newRole, setNewRole] = useState('')
   const [visiblePassword, setVisiblePassword] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const canManageUsers = user?.role === 'superadmin' || user?.role === 'admin'
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [departmentFilter, setDepartmentFilter] = useState('')
+  const [managerFilter, setManagerFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const isManager = user?.role === 'manager'
+  const isDirector = user?.role === 'director'
+  const isAdmin = user?.role === 'superadmin' || user?.role === 'admin'
+  const canManageUsers = user?.role === 'superadmin' || user?.role === 'admin' || isDirector || isManager
+  const pageTitle = isDirector || isManager ? 'My Team' : 'All Users'
+  const roleFilter = ['director', 'manager', 'team-lead'].includes(searchParams.get('role') || '') ? searchParams.get('role') || '' : ''
   const editableRoles = (item: UserType) =>
-    roles.map((role) => role.name).filter((role) => role === item.role || user?.role === 'superadmin' || !privilegedRoles.includes(role))
+    roles.map((role) => role.name).filter((role) => role === item.role || user?.role === 'superadmin' || (!privilegedRoles.includes(role) && (!isDirector || role !== 'director') && (!isManager || role !== 'manager')))
+  const reportingRole = editForm.role === 'manager' ? 'director' : editForm.role === 'team-lead' ? 'manager' : 'team-lead'
+  const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
+  const reportingLabel = editForm.role === 'manager' ? 'Reporting Director' : editForm.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'
+  const managerName = (managerId?: string) => users.find((item) => item._id === managerId)?.name || 'Unassigned'
+  const teamSize = (managerId: string) => users.filter((item) => item.manager === managerId).length
+  const managerOptions = useMemo(() => {
+    const options = [...(isManager && user ? [user] : []), ...users.filter((item) => item.role === 'manager')]
+    return [...new Map(options.map((item) => [item._id, item])).values()].sort((a, b) => a.name.localeCompare(b.name))
+  }, [isManager, user, users])
 
-  useEffect(() => {
-    if (canManageUsers) Promise.all([fetchUsers(), fetchRoles()]).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
-    else clearUsers()
-  }, [canManageUsers, clearUsers, fetchRoles, fetchUsers])
+  const visibleUsers = useMemo(() => {
+    const departmentManager = departments.find((item) => item._id === departmentFilter)?.manager
+    const departmentManagerId = typeof departmentManager === 'string' ? departmentManager : departmentManager?._id
+    const query = searchQuery.trim().toLowerCase()
+    return users.filter((item) => (
+      (!roleFilter || item.role === roleFilter)
+      && (!managerFilter || isInManagerBranch(item, managerFilter, users))
+      && (!departmentManagerId || isInManagerBranch(item, departmentManagerId, users))
+      && (!statusFilter || item.status === statusFilter)
+      && (!query || [item.name, item.email, item.phone, item.designation, item.role].filter(Boolean).some((value) => String(value).toLowerCase().includes(query)))
+    ))
+  }, [departmentFilter, departments, managerFilter, roleFilter, searchQuery, statusFilter, users])
 
-  const createRole = async () => {
-    setError('')
-    setMessage('')
-    try {
-      const role = await createRoleInStore(newRole)
-      setNewRole('')
-      setMessage(`Role ${role.name} created`)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to create role')
-    }
+  const userStats = useMemo(() => ({
+    total: users.length,
+    active: users.filter((item) => item.status === 'active').length,
+    suspended: users.filter((item) => item.status === 'suspended').length,
+    unassigned: users.filter((item) => !nonReportingRoles.includes(item.role) && !item.manager).length,
+  }), [users])
+  const directoryGroups = useMemo(() => [
+    { role: '', label: 'All Users', description: 'Everyone in the directory', value: userStats.total, variant: 'primary' },
+    { role: 'director', label: 'Directors', description: 'People overseeing managers', value: users.filter((item) => item.role === 'director').length, variant: 'warning' },
+    { role: 'manager', label: 'Managers', description: 'People leading teams', value: users.filter((item) => item.role === 'manager').length, variant: 'success' },
+    { role: 'team-lead', label: 'Team Leads', description: 'People guiding members', value: users.filter((item) => item.role === 'team-lead').length, variant: 'info' },
+  ], [userStats.total, users])
+  const hasFilters = Boolean(departmentFilter || managerFilter || roleFilter || statusFilter || searchInput)
+  const setDirectoryGroup = (role: string) => {
+    const nextParams = new URLSearchParams(searchParams)
+    if (role) nextParams.set('role', role)
+    else nextParams.delete('role')
+    setSearchParams(nextParams, { replace: true })
+  }
+  const clearFilters = () => {
+    setDepartmentFilter('')
+    setManagerFilter('')
+    setStatusFilter('')
+    setSearchInput('')
+    setSearchQuery('')
+    setDirectoryGroup('')
   }
 
-  const updateUser = async (id: string, patch: Partial<UserType> & { password?: string }) => {
+  const searchUsers = (event: FormEvent) => {
+    event.preventDefault()
+    setSearchQuery(searchInput)
+  }
+
+  useEffect(() => {
+    if (!canManageUsers) {
+      clearUsers()
+      return
+    }
+
+    Promise.all([
+      fetchUsers(),
+      fetchRoles(),
+      token ? apiFetch<{ data: Department[] }>('/projects/departments', { token }) : Promise.reject(new Error('Please sign in again')),
+    ])
+      .then(([, , departmentResponse]) => setDepartments(departmentResponse.data))
+      .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
+  }, [canManageUsers, clearUsers, fetchRoles, fetchUsers, token])
+
+  const updateUser = async (id: string, patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null }) => {
     setError('')
     setMessage('')
 
@@ -92,7 +178,11 @@ const UsersPage = () => {
       name: item.name,
       email: item.email,
       phone: item.phone || '',
+      designation: item.designation || '',
       role: item.role,
+      manager: item.manager || '',
+      additionalDirectors: item.additionalDirectors || [],
+      reportingTo: item.reportingTo || [item.manager, ...(item.additionalDirectors || [])].filter((id): id is string => Boolean(id)),
       status: item.status,
       timezone: item.timezone || 'UTC',
       password: '',
@@ -128,14 +218,19 @@ const UsersPage = () => {
       return
     }
 
-    const patch: Partial<UserType> & { password?: string } = {
+    const patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null } = {
       name,
       email,
       phone,
+      designation: editForm.designation.trim(),
       role: editForm.role,
+      manager: editForm.manager || null,
+      additionalDirectors: editForm.additionalDirectors,
       status: editForm.status,
       timezone: editForm.timezone.trim() || 'UTC',
     }
+
+    if (isAdmin) patch.reportingTo = editForm.reportingTo
 
     if (editForm.password.trim()) patch.password = editForm.password.trim()
 
@@ -148,37 +243,122 @@ const UsersPage = () => {
     return (
       <>
         <PageMetaData title="Users" />
-        <Alert variant="warning">Only administrators can manage users.</Alert>
+        <Alert variant="warning">Only administrators and managers can manage users.</Alert>
       </>
     )
   }
 
   return (
     <>
-      <PageMetaData title="Users" />
-      <Card>
+      <PageMetaData title={pageTitle} />
+      <PageBreadcrumb subName="User Management" title={pageTitle} />
+      <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
+        <div>
+          <h4 className="mb-1">{pageTitle}</h4>
+          <p className="text-muted mb-0">Find people quickly, keep access current, and manage reporting lines.</p>
+        </div>
+        {isAdmin && (
+          <Link to="/users/create" className="btn btn-primary text-nowrap">
+            <IconifyIcon icon="bx:user-plus" className="me-1" />
+            Add User
+          </Link>
+        )}
+      </div>
+
+      <Row className="g-3 mb-4">
+        {directoryGroups.map((group) => (
+          <Col sm={6} xl={3} key={group.label}>
+            <Card className={`h-100 border shadow-sm ${roleFilter === group.role ? `border-${group.variant}` : 'border-light'}`}>
+              <CardBody className="d-flex align-items-center justify-content-between gap-3 py-3">
+                <div>
+                  <div className="fw-semibold">{group.label}</div>
+                  <div className="text-muted fs-13">{group.description}</div>
+                  <div className={`fs-3 fw-semibold text-${group.variant}`}>{group.value}</div>
+                </div>
+                <Button type="button" size="sm" variant={roleFilter === group.role ? group.variant : `outline-${group.variant}`} onClick={() => setDirectoryGroup(group.role)}>
+                  {roleFilter === group.role ? 'Showing' : 'View'}
+                </Button>
+              </CardBody>
+            </Card>
+          </Col>
+        ))}
+      </Row>
+
+      <Card className="border-0 shadow-sm">
         <CardBody>
-          <h4 className="card-title mb-3">User Profiles & Access</h4>
           {(error || storeError) && <Alert variant="danger">{error || storeError}</Alert>}
           {message && <Alert variant="success">{message}</Alert>}
-          <div className="mb-3" style={{ maxWidth: 460 }}>
-            <Form.Label>Create New Role</Form.Label>
-            <InputGroup>
-              <Form.Control value={newRole} onChange={(event) => setNewRole(event.target.value)} placeholder="procurement, audit, dispatch" />
-              <Button type="button" variant="outline-primary" onClick={createRole} disabled={!newRole.trim() || loading}>
-                Add Role
-              </Button>
-            </InputGroup>
+          <Form className="rounded-3 border bg-light p-3 mb-4" onSubmit={searchUsers}>
+            <div className="d-flex align-items-center justify-content-between gap-3 mb-3">
+              <div>
+                <h5 className="mb-0">Find users</h5>
+                <div className="text-muted fs-13">Use one or more filters to narrow the directory.</div>
+              </div>
+              {hasFilters && <Button type="button" size="sm" variant="outline-secondary" onClick={clearFilters}>Clear filters</Button>}
+            </div>
+            <Row className="g-3 align-items-end">
+              <Col lg={3}>
+                <Form.Label htmlFor="user-search">Search users</Form.Label>
+                <InputGroup>
+                  <InputGroup.Text><IconifyIcon icon="bx:search" /></InputGroup.Text>
+                  <Form.Control id="user-search" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Name, email, mobile, or role" />
+                </InputGroup>
+              </Col>
+              <Col sm={6} lg={2}>
+                <Form.Label htmlFor="department-filter">Department</Form.Label>
+                <Form.Select id="department-filter" value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}>
+                  <option value="">All departments</option>
+                  {departments.map((department) => (
+                    <option value={department._id} key={department._id}>{department.name} ({department.code})</option>
+                  ))}
+                </Form.Select>
+              </Col>
+              <Col sm={6} lg={2}>
+                <Form.Label htmlFor="manager-filter">Manager</Form.Label>
+                <Form.Select id="manager-filter" value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
+                  <option value="">All managers</option>
+                  {managerOptions.map((manager) => (
+                    <option value={manager._id} key={manager._id}>{manager.name}</option>
+                  ))}
+                </Form.Select>
+              </Col>
+              <Col sm={6} lg={2}>
+                <Form.Label htmlFor="role-filter">Group</Form.Label>
+                <Form.Select id="role-filter" value={roleFilter} onChange={(event) => setDirectoryGroup(event.target.value)}>
+                  <option value="">All users</option>
+                  <option value="director">Directors</option>
+                  <option value="manager">Managers</option>
+                  <option value="team-lead">Team leads</option>
+                </Form.Select>
+              </Col>
+              <Col sm={6} lg={2}>
+                <Form.Label htmlFor="status-filter">Status</Form.Label>
+                <Form.Select id="status-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                  <option value="">All statuses</option>
+                  {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                </Form.Select>
+              </Col>
+              <Col sm={6} lg={1} className="d-flex align-items-end gap-2">
+                <Button type="submit" className="flex-grow-1">Search</Button>
+              </Col>
+            </Row>
+          </Form>
+          <div className="d-flex justify-content-between align-items-center pt-1 mb-3">
+            <div>
+              <h5 className="mb-0">Users directory</h5>
+              <div className="text-muted fs-13">{visibleUsers.length} user{visibleUsers.length === 1 ? '' : 's'} shown</div>
+            </div>
+            {loading && users.length ? <Spinner className="spinner-border-sm" tag="span" /> : null}
           </div>
           <div className="table-responsive">
-            <Table className="align-middle mb-0" style={{ minWidth: 880 }}>
+            <Table className="align-middle mb-0" style={{ minWidth: 760 }}>
               <thead>
                 <tr>
                   <th>User</th>
-                  <th style={{ minWidth: 100 }}>Timezone</th>
-                  <th style={{ minWidth: 120 }}>Role</th>
+                  <th style={{ minWidth: 170 }}>Role / Designation</th>
+                  <th style={{ minWidth: 160 }}>Reports To / Team</th>
                   <th style={{ minWidth: 120 }}>Status</th>
-                  <th style={{ minWidth: 230 }} className="text-end">
+                  <th style={{ minWidth: 270 }} className="text-end">
                     Actions
                   </th>
                 </tr>
@@ -192,7 +372,7 @@ const UsersPage = () => {
                     </td>
                   </tr>
                 )}
-                {users.map((item) => (
+                {visibleUsers.map((item) => (
                   <tr key={item._id}>
                     <td>
                       <div className="fw-medium">{item.name}</div>
@@ -200,37 +380,43 @@ const UsersPage = () => {
                       <div className="text-muted fs-13">{item.phone || 'Mobile not added'}</div>
                     </td>
                     <td>
-                      <Badge bg="light" text="dark">
-                        {item.timezone || 'UTC'}
-                      </Badge>
+                      <Badge bg={roleBadge(item.role)}>{item.role}</Badge>
+                      {item.designation && <div className="text-muted fs-13 mt-1">{item.designation}</div>}
                     </td>
                     <td>
-                      <Badge bg={roleBadge(item.role)}>{item.role}</Badge>
+                      {item.role === 'director' ? `${teamSize(item._id)} managers` : item.role === 'manager' ? `${teamSize(item._id)} team leads` : item.role === 'team-lead' ? `${teamSize(item._id)}/20 members` : managerName(item.manager)}
                     </td>
                     <td>
                       <Badge bg={statusBadge(item.status)}>{item.status}</Badge>
                     </td>
                     <td className="text-end">
-                      <Button size="sm" variant="outline-primary" type="button" className="me-2" onClick={() => openEdit(item)}>
-                        <IconifyIcon icon="bx:edit" className="me-1" />
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={item.status === 'suspended' ? 'outline-success' : 'outline-danger'}
-                        type="button"
-                        className="text-nowrap d-inline-flex align-items-center gap-1"
-                        onClick={() => updateUser(item._id, { status: item.status === 'suspended' ? 'active' : 'suspended' })}>
-                        <IconifyIcon icon={item.status === 'suspended' ? 'bx:lock-open' : 'bx:lock'} className="me-1" />
-                        {item.status === 'suspended' ? 'Unlock' : 'Lock'}
-                      </Button>
+                      <div className="d-inline-flex align-items-center justify-content-end gap-2 text-nowrap">
+                        {isAdmin && ['manager', 'team-lead'].includes(item.role) && (
+                          <Link to={`/users/managers/${item._id}`} className="btn btn-sm btn-outline-secondary">
+                            View Team
+                          </Link>
+                        )}
+                        <Button size="sm" variant="outline-primary" type="button" onClick={() => openEdit(item)}>
+                          <IconifyIcon icon="bx:edit" className="me-1" />
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={item.status === 'suspended' ? 'outline-success' : 'outline-danger'}
+                          type="button"
+                          className="d-inline-flex align-items-center gap-1"
+                          onClick={() => updateUser(item._id, { status: item.status === 'suspended' ? 'active' : 'suspended' })}>
+                          <IconifyIcon icon={item.status === 'suspended' ? 'bx:lock-open' : 'bx:lock'} />
+                          {item.status === 'suspended' ? 'Unlock' : 'Lock'}
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
-                {!users.length && !loading && (
+                {!visibleUsers.length && !loading && (
                   <tr>
                     <td colSpan={5} className="text-center text-muted py-4">
-                      No users found
+                      {hasFilters ? 'No users match these filters' : 'No users found'}
                     </td>
                   </tr>
                 )}
@@ -259,11 +445,15 @@ const UsersPage = () => {
               <Form.Control required type="tel" inputMode="tel" value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="10-digit mobile number" />
             </Form.Group>
             <Form.Group className="mb-3">
+              <Form.Label>Designation</Form.Label>
+              <Form.Control value={editForm.designation} onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Finance Controller" />
+            </Form.Group>
+            <Form.Group className="mb-3">
               <Form.Label>Role</Form.Label>
               <Form.Select
                 value={editForm.role}
                 disabled={Boolean(editingUser && privilegedRoles.includes(editingUser.role))}
-                onChange={(event) => setEditForm({ ...editForm, role: event.target.value as UserType['role'] })}>
+                onChange={(event) => setEditForm({ ...editForm, role: event.target.value as UserType['role'], manager: '', additionalDirectors: [], reportingTo: [] })}>
                 {(editingUser ? editableRoles(editingUser) : ['sales']).map((role) => (
                   <option key={role} value={role}>
                     {role}
@@ -271,6 +461,47 @@ const UsersPage = () => {
                 ))}
               </Form.Select>
             </Form.Group>
+            {!isAdmin && !nonReportingRoles.includes(editForm.role) && !(isDirector && editForm.role === 'manager') && !(isManager && editForm.role === 'team-lead') && (
+              <Form.Group className="mb-3">
+                <Form.Label>{reportingLabel}</Form.Label>
+                <Form.Select value={editForm.manager} onChange={(event) => setEditForm({ ...editForm, manager: event.target.value })}>
+                  <option value="">{editForm.role === 'manager' ? 'Select a director' : editForm.role === 'team-lead' ? 'Select a manager' : 'No team lead assigned'}</option>
+                  {reportingUsers.filter((reportingUser) => reportingUser._id !== editingUser?._id).map((reportingUser) => (
+                    <option key={reportingUser._id} value={reportingUser._id}>
+                      {reportingUser.name} ({teamSize(reportingUser._id)}/20)
+                    </option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            )}
+            {editForm.role === 'manager' && !isAdmin && !isDirector && (
+              <Form.Group className="mb-3">
+                <Form.Label>Additional Directors</Form.Label>
+                <Form.Select
+                  multiple
+                  value={editForm.additionalDirectors}
+                  onChange={(event) => setEditForm({ ...editForm, additionalDirectors: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>
+                  {reportingUsers.filter((director) => director._id !== editForm.manager).map((director) => (
+                    <option key={director._id} value={director._id}>{director.name}</option>
+                  ))}
+                </Form.Select>
+                <Form.Text className="text-muted">Optional Directors with access to this manager and their reporting branch.</Form.Text>
+              </Form.Group>
+            )}
+            {isAdmin && !privilegedRoles.includes(editForm.role) && (
+              <Form.Group className="mb-3">
+                <Form.Label>Reports to</Form.Label>
+                <Form.Select
+                  multiple
+                  value={editForm.reportingTo}
+                  onChange={(event) => setEditForm({ ...editForm, reportingTo: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>
+                  {users.filter((person) => person._id !== editingUser?._id).map((person) => (
+                    <option key={person._id} value={person._id}>{person.name} ({person.role})</option>
+                  ))}
+                </Form.Select>
+                <Form.Text className="text-muted">Select one or more direct reporting relationships.</Form.Text>
+              </Form.Group>
+            )}
             <Form.Group className="mb-3">
               <Form.Label>Status</Form.Label>
               <Form.Select value={editForm.status} onChange={(event) => setEditForm({ ...editForm, status: event.target.value as UserType['status'] })}>

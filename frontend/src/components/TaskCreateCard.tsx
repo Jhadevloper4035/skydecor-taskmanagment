@@ -16,12 +16,20 @@ import { formatFileSize } from '@/utils/other'
 
 type TaskAttachment = { key: string; url?: string; contentType?: string; originalName?: string; size?: number; checksum?: string; attachmentToken?: string }
 type AssigneeOption = { value: string; label: string }
+type TaskProject = { _id: string; name: string; code?: string; department?: { _id: string; name: string } }
+type TaskMilestone = { _id: string; name: string; project?: string | Pick<TaskProject, '_id'>; dueDate?: string }
 type Task = {
   _id: string
   title?: string
   description?: string
   acceptanceCriteria?: string
-  assignee?: string | Pick<UserType, '_id'>
+  assignee?: string | Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'>
+  accountableOwner?: string | Pick<UserType, '_id'>
+  createdBy?: string | Pick<UserType, '_id'>
+  collaborators?: Array<string | Pick<UserType, '_id'>>
+  accessUsers?: Array<string | Pick<UserType, '_id'>>
+  project?: string | Pick<TaskProject, '_id'>
+  milestone?: string | Pick<TaskMilestone, '_id'>
   priority?: string
   status?: string
   dueDate?: string
@@ -37,18 +45,16 @@ type Task = {
 const emptyForm = {
   title: '',
   description: '',
-  acceptanceCriteria: '',
   assignee: '',
+  collaborators: [] as string[],
+  accessUsers: [] as string[],
+  project: '',
+  milestone: '',
   priority: 'Medium',
   status: 'To Do',
   dueDate: '',
   projectEpic: '',
-  labels: '',
-  dependenciesBlockers: '',
-  technicalNotes: '',
   attachments: [] as TaskAttachment[],
-  estimate: '',
-  definitionOfDone: '',
 }
 
 function attachmentName(file: TaskAttachment) {
@@ -59,11 +65,22 @@ function attachmentExtension(file: TaskAttachment) {
   return attachmentName(file).split('.').pop()?.toUpperCase() || 'FILE'
 }
 
+function localDateTimeValue(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (number: number) => String(number).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const navigate = useNavigate()
   const token = useAuthStore((state) => state.token)
   const user = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<UserType[]>([])
+  const [projects, setProjects] = useState<TaskProject[]>([])
+  const [milestones, setMilestones] = useState<TaskMilestone[]>([])
+  const [taskOwnerIds, setTaskOwnerIds] = useState<string[]>([])
   const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -73,8 +90,10 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const [uploadFailed, setUploadFailed] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const canAssign = user?.role === 'superadmin' || user?.role === 'admin'
+  const canAssign = ['superadmin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const assigneeLabel = user?.role === 'director' ? 'manager' : user?.role === 'manager' ? 'team lead' : user?.role === 'team-lead' ? 'team member' : 'assignee'
   const uploading = pendingUploads > 0
+  const canEditExistingTask = !taskId || user?.role === 'superadmin' || taskOwnerIds.includes(user?._id || '')
 
   const updatePendingUploads = (change: number) => {
     pendingUploadsRef.current = Math.max(0, pendingUploadsRef.current + change)
@@ -86,27 +105,35 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
     setLoading(true)
     Promise.all([
       canAssign ? apiFetch<{ data: UserType[] }>('/tasks/assignees', { token }) : Promise.resolve({ data: [] }),
+      canAssign ? apiFetch<{ data: TaskProject[] }>('/projects', { token }) : Promise.resolve({ data: [] }),
+      taskId && canAssign ? apiFetch<{ data: TaskMilestone[] }>('/projects/milestones', { token }) : Promise.resolve({ data: [] }),
       taskId ? apiFetch<{ data: Task }>(`/tasks/${taskId}`, { token }) : Promise.resolve(undefined),
     ])
-      .then(([userRes, taskRes]) => {
-        setUsers(userRes.data)
+      .then(([userRes, projectRes, milestoneRes, taskRes]) => {
+        const availableUsers = [...userRes.data]
+        const currentAssignee = taskRes?.data?.assignee
+        if (currentAssignee && typeof currentAssignee === 'object' && !availableUsers.some((person) => person._id === currentAssignee._id)) {
+          availableUsers.push(currentAssignee)
+        }
+        setUsers(availableUsers)
+        setProjects(projectRes.data)
+        setMilestones(milestoneRes.data)
         if (taskRes?.data) {
           const task = taskRes.data
+          setTaskOwnerIds([task.createdBy, task.accountableOwner].map((person) => typeof person === 'object' ? person._id : person).filter(Boolean) as string[])
           setForm({
             title: task.title || '',
             description: task.description || '',
-            acceptanceCriteria: task.acceptanceCriteria || '',
             assignee: typeof task.assignee === 'object' ? task.assignee._id : task.assignee || '',
+            collaborators: (task.collaborators || []).map((collaborator) => typeof collaborator === 'object' ? collaborator._id : collaborator),
+            accessUsers: (task.accessUsers || []).map((person) => typeof person === 'object' ? person._id : person),
+            project: typeof task.project === 'object' ? task.project._id : task.project || '',
+            milestone: typeof task.milestone === 'object' ? task.milestone._id : task.milestone || '',
             priority: task.priority || 'Medium',
             status: task.status || 'To Do',
-            dueDate: task.dueDate ? task.dueDate.slice(0, 10) : '',
+            dueDate: localDateTimeValue(task.dueDate),
             projectEpic: task.projectEpic || '',
-            labels: Array.isArray(task.labels) ? task.labels.join(', ') : task.labels || '',
-            dependenciesBlockers: task.dependenciesBlockers || '',
-            technicalNotes: task.technicalNotes || '',
             attachments: task.attachments || [],
-            estimate: task.estimate || '',
-            definitionOfDone: task.definitionOfDone || '',
           })
         }
       })
@@ -154,11 +181,22 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
     setError('')
     setMessage('')
     try {
-      const { assignee, ...taskFields } = form
+      const taskFields = {
+        title: form.title,
+        description: form.description,
+        projectEpic: form.projectEpic,
+        project: form.project,
+        attachments: form.attachments,
+        collaborators: form.collaborators,
+        accessUsers: form.accessUsers,
+        ...(taskId
+          ? { milestone: form.milestone, status: form.status }
+          : { priority: form.priority, dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : '' }),
+      }
       const response = await apiFetch<{ data: Task }>(taskId ? `/tasks/${taskId}` : '/tasks', {
         method: taskId ? 'PATCH' : 'POST',
         token,
-        body: JSON.stringify(canAssign ? { ...taskFields, assignee } : taskFields),
+        body: JSON.stringify(canAssign ? { ...taskFields, assignee: form.assignee } : taskFields),
       })
       toast.success(taskId ? 'Task updated successfully' : 'Task assigned successfully')
       if (taskId) {
@@ -182,11 +220,16 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   }))
 
   return (
-    <Card>
-      <CardBody>
-        <div className="mb-3">
-          <h4 className="card-title mb-1">{taskId ? 'Update Task' : 'Create Task'}</h4>
-          <div className="text-muted">{taskId ? 'Update the selected task without leaving the task detail workflow.' : 'Assign clear, trackable work with ownership, priority, due date, and supporting notes.'}</div>
+    <Card className="border-0 shadow-sm">
+      <CardBody className="p-3 p-lg-4">
+        <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4">
+          <div>
+            <h4 className="card-title mb-1">{taskId ? 'Update Task' : 'Skydecor Task Assignment'}</h4>
+            <div className="text-muted">{taskId ? 'Update the selected task without leaving the task detail workflow.' : `Assign practical work to a ${assigneeLabel} for Skydecor’s sales, design, production, or customer operations.`}</div>
+          </div>
+          <span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0">
+            <IconifyIcon icon="bx:task" className="fs-20" />
+          </span>
         </div>
         {error && <Alert variant="danger">{error}</Alert>}
         {message && <Alert variant="success">{message}</Alert>}
@@ -195,6 +238,10 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
             <Spinner className="spinner-border-sm me-2" tag="span" />
             <span className="text-muted">Loading team members...</span>
           </div>
+        ) : taskId && !canEditExistingTask ? (
+          <Alert variant="info" className="mb-0">
+            Only the task owner can update this task. You can still add notes or submit work for approval from the <Link to={`/tasks/${taskId}`}>task detail</Link> page.
+          </Alert>
         ) : (
           <Form onSubmit={saveTask}>
             <Row className="g-3 align-items-start">
@@ -204,7 +251,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 required
                 value={form.title}
                 onChange={(event) => setForm({ ...form, title: event.target.value })}
-                placeholder="e.g. Implement refresh-token rotation"
+                placeholder="e.g. Share Design Master catalogue with dealer"
               />
             </Form.Group>
             {canAssign && (
@@ -221,99 +268,80 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 />
               </Form.Group>
             )}
+            {canAssign && (
+              <Form.Group as={Col} xs={12}>
+                <Form.Label className="fs-14 mb-1">Collaborators</Form.Label>
+                <ReactSelect<AssigneeOption, true>
+                  isMulti
+                  classNamePrefix="react-select"
+                  options={assigneeOptions.filter((option) => option.value !== form.assignee)}
+                  value={assigneeOptions.filter((option) => form.collaborators.includes(option.value))}
+                  onChange={(options) => setForm({ ...form, collaborators: options.map((option) => option.value) })}
+                  placeholder="Optional team members who can contribute"
+                />
+              </Form.Group>
+            )}
+            {canAssign && (
+              <Form.Group as={Col} xs={12}>
+                <Form.Label className="fs-14 mb-1">Additional viewers</Form.Label>
+                <ReactSelect<AssigneeOption, true>
+                  isMulti
+                  classNamePrefix="react-select"
+                  options={assigneeOptions.filter((option) => option.value !== form.assignee && !form.collaborators.includes(option.value))}
+                  value={assigneeOptions.filter((option) => form.accessUsers.includes(option.value))}
+                  onChange={(options) => setForm({ ...form, accessUsers: options.map((option) => option.value) })}
+                  placeholder="Optional read-only team access"
+                />
+              </Form.Group>
+            )}
 
-            <Form.Group as={Col} lg={6}>
-              <Form.Label className="fs-14 mb-1">Scope of work</Form.Label>
-              <Form.Control
-                as="textarea"
-                rows={4}
-                value={form.description}
-                onChange={(event) => setForm({ ...form, description: event.target.value })}
-                placeholder="Example: Prepare task board rollout and publish status notes"
-              />
-            </Form.Group>
-            <Form.Group as={Col} lg={6}>
-              <Form.Label className="fs-14 mb-1">Acceptance criteria</Form.Label>
-              <Form.Control
-                as="textarea"
-                rows={4}
-                value={form.acceptanceCriteria}
-                onChange={(event) => setForm({ ...form, acceptanceCriteria: event.target.value })}
-                placeholder="Example: Task has owner, due date, priority, and completion notes"
-              />
-            </Form.Group>
-
-            <Form.Group as={Col} lg={3} md={6}>
-              <Form.Label className="fs-14 mb-1">Deadline</Form.Label>
-              <Form.Control required type="date" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} />
-            </Form.Group>
-            <Form.Group as={Col} lg={3} md={6}>
-              <Form.Label className="fs-14 mb-1">Status</Form.Label>
-              <Form.Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                <option>Backlog</option>
-                <option>To Do</option>
-                <option>In Progress</option>
-                <option>Review</option>
-                <option>Testing</option>
-                <option>Blocked</option>
-                <option>Done</option>
+            <Form.Group as={Col} lg={4} md={6}>
+              <Form.Label className="fs-14 mb-1">Project</Form.Label>
+              <Form.Select value={form.project} onChange={(event) => setForm({ ...form, project: event.target.value, milestone: '' })}>
+                <option value="">No project</option>
+                {projects.map((project) => <option value={project._id} key={project._id}>{project.name}{project.department?.name ? ` · ${project.department.name}` : ''}</option>)}
               </Form.Select>
             </Form.Group>
-            <Form.Group as={Col} lg={3} md={6}>
+            {taskId && <Form.Group as={Col} lg={4} md={6}>
+              <Form.Label className="fs-14 mb-1">Milestone</Form.Label>
+              <Form.Select value={form.milestone} disabled={!form.project} onChange={(event) => setForm({ ...form, milestone: event.target.value })}>
+                <option value="">No milestone</option>
+                {milestones.filter((milestone) => (typeof milestone.project === 'object' ? milestone.project._id : milestone.project) === form.project).map((milestone) => <option value={milestone._id} key={milestone._id}>{milestone.name}</option>)}
+              </Form.Select>
+            </Form.Group>}
+            <Form.Group as={Col} lg={4} md={6}>
               <Form.Label className="fs-14 mb-1">Priority</Form.Label>
-              <Form.Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
+              <Form.Select disabled={Boolean(taskId)} value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
                 <option>Critical</option>
                 <option>High</option>
                 <option>Medium</option>
                 <option>Low</option>
               </Form.Select>
             </Form.Group>
-            <Form.Group as={Col} lg={3} md={6}>
-              <Form.Label className="fs-14 mb-1">Estimated effort</Form.Label>
-              <Form.Control value={form.estimate} onChange={(event) => setForm({ ...form, estimate: event.target.value })} placeholder="e.g. 5 points" />
+            <Form.Group as={Col} lg={4} md={6}>
+              <Form.Label className="fs-14 mb-1">Deadline</Form.Label>
+              <Form.Control required disabled={Boolean(taskId)} type="datetime-local" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} />
+              {taskId && <Form.Text className="text-muted">Deadline and priority are locked after task creation.</Form.Text>}
             </Form.Group>
-
-            <Form.Group as={Col} lg={4}>
-              <Form.Label className="fs-14 mb-1">Project or epic</Form.Label>
-              <Form.Control value={form.projectEpic} onChange={(event) => setForm({ ...form, projectEpic: event.target.value })} placeholder="e.g. Authentication" />
-            </Form.Group>
-            <Form.Group as={Col} lg={4}>
-              <Form.Label className="fs-14 mb-1">Labels</Form.Label>
-              <Form.Control value={form.labels} onChange={(event) => setForm({ ...form, labels: event.target.value })} placeholder="backend, bug, security" />
-            </Form.Group>
-            <Form.Group as={Col} lg={4}>
-              <Form.Label className="fs-14 mb-1">Dependencies or blockers</Form.Label>
-              <Form.Control value={form.dependenciesBlockers} onChange={(event) => setForm({ ...form, dependenciesBlockers: event.target.value })} placeholder="Tasks, access, or decisions needed first" />
-            </Form.Group>
-
-            <Form.Group as={Col} lg={4}>
-              <Form.Label className="fs-14 mb-1">Internal notes</Form.Label>
-              <Form.Control
-                as="textarea"
-                rows={3}
-                value={form.technicalNotes}
-                onChange={(event) => setForm({ ...form, technicalNotes: event.target.value })}
-                placeholder="Context, constraints, or instructions for the assignee"
-              />
-            </Form.Group>
-            <Form.Group as={Col} lg={8}>
-              <Form.Label className="fs-14 mb-1">Definition of done</Form.Label>
-              <Form.Control
-                as="textarea"
-                rows={3}
-                value={form.definitionOfDone}
-                onChange={(event) => setForm({ ...form, definitionOfDone: event.target.value })}
-                placeholder="Example: Customer response is recorded and the next follow-up is scheduled"
-              />
-            </Form.Group>
-
             <Form.Group as={Col} xs={12}>
+              <Form.Label className="fs-14 mb-1">Task brief and expected outcome</Form.Label>
+              <Form.Control
+                as="textarea"
+                rows={3}
+                required
+                value={form.description}
+                onChange={(event) => setForm({ ...form, description: event.target.value })}
+                placeholder="What needs to be completed? Mention customer, dealer, product range, sample, catalogue, or dispatch detail when relevant."
+              />
+            </Form.Group>
+
+            <Col xs={12}>
               <DropzoneFormInput
-                label="Attachments"
+                label="Attachments (optional)"
                 labelClassName="fs-14 mb-1"
                 iconProps={{ icon: 'bx:cloud-upload', height: 34, width: 34 }}
                 text="Drag & drop files here, or browse"
-                helpText={<span className="text-muted fs-13">PDF, Word, Excel, CSV, TXT, JPG, PNG, WebP. Up to 5 files.</span>}
+                helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
                 showPreview={false}
                 onFileUpload={uploadFiles}
               />
@@ -352,8 +380,8 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                   ))}
                 </div>
               )}
-            </Form.Group>
-            <Col xs={12} className="d-flex gap-2 pt-1">
+            </Col>
+            <Col xs={12} className="d-flex justify-content-end gap-2 border-top pt-3 mt-1">
               <Button type="submit" disabled={saving || uploading}>
                 {uploading ? 'Uploading...' : saving ? 'Saving...' : taskId ? 'Update Task' : 'Create Task'}
               </Button>

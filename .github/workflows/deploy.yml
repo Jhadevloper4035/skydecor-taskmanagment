@@ -1,0 +1,211 @@
+name: CI and Deploy to Lightsail
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Check and test backend
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          AUTH_SECRET: ci-test-secret-not-for-production
+          MONGODB_URI: mongodb://127.0.0.1:27017/ci-test
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Lint and build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  build-and-deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+      LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
+      LIGHTSAIL_APP_DIR: ${{ secrets.LIGHTSAIL_APP_DIR }}
+      LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+      LIGHTSAIL_SSH_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_SSH_KNOWN_HOSTS }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate deployment configuration
+        run: |
+          test -n "$DOCKERHUB_USERNAME"
+          test -n "$VITE_API_BASE_URL"
+          test -n "$DOCKERHUB_TOKEN"
+          test -n "$LIGHTSAIL_HOST"
+          test -n "$LIGHTSAIL_USER"
+          test -n "$LIGHTSAIL_APP_DIR"
+          test -n "$LIGHTSAIL_SSH_KEY"
+          test -n "$LIGHTSAIL_SSH_KNOWN_HOSTS"
+
+      - name: Prepare production application settings
+        env:
+          APP_NAME: ${{ secrets.APP_NAME }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          CORS_ORIGIN: ${{ secrets.CORS_ORIGIN }}
+          APP_WEB_URL: ${{ secrets.APP_WEB_URL }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          S3_UPLOAD_PREFIX: ${{ secrets.S3_UPLOAD_PREFIX }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_SECURE: ${{ secrets.SMTP_SECURE }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const required = ['AUTH_SECRET', 'MONGODB_URI', 'CORS_ORIGIN', 'APP_WEB_URL', 'AWS_REGION', 'S3_BUCKET', 'VITE_API_BASE_URL'];
+          const missing = required.filter((name) => !process.env[name]);
+          if (missing.length) throw new Error(`Missing GitHub secrets: ${missing.join(', ')}`);
+
+          const isHttpsOrigin = (url) => url.protocol === 'https:' && !url.port && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname);
+          const webUrl = new URL(process.env.APP_WEB_URL);
+          if (!isHttpsOrigin(webUrl)) {
+            throw new Error('APP_WEB_URL must be an HTTPS origin with a valid domain');
+          }
+
+          const apiUrl = new URL(process.env.VITE_API_BASE_URL);
+          if (apiUrl.origin !== webUrl.origin || apiUrl.pathname.replace(/\/+$/, '') !== '/api' || apiUrl.search || apiUrl.hash || apiUrl.username || apiUrl.password) {
+            throw new Error('VITE_API_BASE_URL must be APP_WEB_URL followed by /api');
+          }
+
+          const corsOrigins = process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean);
+          if (!corsOrigins.length || corsOrigins.includes('*')) {
+            throw new Error('CORS_ORIGIN must contain explicit HTTPS origins in production');
+          }
+          const normalizedCorsOrigins = corsOrigins.map((origin) => {
+            const url = new URL(origin);
+            if (!isHttpsOrigin(url)) throw new Error('CORS_ORIGIN entries must be HTTPS origins with valid domains');
+            return url.origin;
+          });
+          if (!normalizedCorsOrigins.includes(webUrl.origin)) {
+            throw new Error('CORS_ORIGIN must include APP_WEB_URL');
+          }
+
+          const awsCredentials = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'];
+          if (awsCredentials.some((name) => process.env[name]) && awsCredentials.some((name) => !process.env[name])) {
+            throw new Error('Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY together');
+          }
+
+          const smtp = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'];
+          if (smtp.some((name) => process.env[name]) && smtp.some((name) => !process.env[name])) {
+            throw new Error('Set SMTP_HOST, SMTP_USER, SMTP_PASS and SMTP_FROM together');
+          }
+          const names = ['APP_NAME', ...required, 'AWS_DEFAULT_REGION', 'S3_UPLOAD_PREFIX', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', ...smtp, 'SMTP_PORT', 'SMTP_SECURE'];
+          const values = { NODE_ENV: 'production', PORT: '4000', TRUST_PROXY: '1', DOMAIN: webUrl.hostname };
+          for (const name of names) if (process.env[name]) values[name] = process.env[name];
+          for (const [name, value] of Object.entries(values)) {
+            if (/[\r\n]/.test(value)) throw new Error(`${name} must be a single line`);
+          }
+          const contents = Object.entries(values).map(([name, value]) => `${name}='${value.replace(/'/g, "\\'")}'`).join('\n') + '\n';
+          fs.writeFileSync(`${process.env.RUNNER_TEMP}/task-production.env`, contents, { mode: 0o600 });
+          NODE
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          target: prod
+          push: true
+          tags: |
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:${{ github.sha }}
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:latest
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          target: prod
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=${{ env.VITE_API_BASE_URL }}
+          tags: |
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:${{ github.sha }}
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:latest
+
+      - name: Configure trusted SSH connection
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$LIGHTSAIL_SSH_KEY" > "$HOME/.ssh/lightsail_deploy_key"
+          chmod 600 "$HOME/.ssh/lightsail_deploy_key"
+          printf '%s\n' "$LIGHTSAIL_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+
+      - name: Upload production Compose and Nginx configuration
+        run: |
+          ssh -i "$HOME/.ssh/lightsail_deploy_key" "$LIGHTSAIL_USER@$LIGHTSAIL_HOST" "umask 077; mkdir -p '$LIGHTSAIL_APP_DIR/nginx'"
+          scp -i "$HOME/.ssh/lightsail_deploy_key" \
+            docker-compose.prod.yml \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST:$LIGHTSAIL_APP_DIR/docker-compose.prod.yml"
+          scp -i "$HOME/.ssh/lightsail_deploy_key" \
+            nginx/default.conf \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST:$LIGHTSAIL_APP_DIR/nginx/default.conf"
+
+      - name: Pull and restart production containers
+        env:
+          BACKEND_IMAGE: docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:${{ github.sha }}
+          FRONTEND_IMAGE: docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:${{ github.sha }}
+        run: |
+          { printf '%s\n' "$DOCKERHUB_TOKEN"; cat "$RUNNER_TEMP/task-production.env"; } | \
+          ssh -i "$HOME/.ssh/lightsail_deploy_key" \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST" \
+            "set -eu; umask 077; temp_env=\$(mktemp /dev/shm/task-production.XXXXXXXX); \
+             temp_docker=\$(mktemp -d /dev/shm/task-docker.XXXXXXXX); \
+             trap 'rm -f \"\$temp_env\" \"\$temp_docker/config.json\"; rmdir \"\$temp_docker\"' EXIT; \
+             IFS= read -r docker_token; cat > \"\$temp_env\"; \
+             export DOCKER_CONFIG=\"\$temp_docker\"; \
+             printf '%s' \"\$docker_token\" | docker login --username '$DOCKERHUB_USERNAME' --password-stdin; unset docker_token; \
+             cd '$LIGHTSAIL_APP_DIR' && \
+             BACKEND_IMAGE='$BACKEND_IMAGE' FRONTEND_IMAGE='$FRONTEND_IMAGE' RUNTIME_ENV_FILE=\"\$temp_env\" \
+             docker compose --env-file \"\$temp_env\" -f docker-compose.prod.yml up -d --pull always --remove-orphans --wait --wait-timeout 120 && \
+             BACKEND_IMAGE='$BACKEND_IMAGE' FRONTEND_IMAGE='$FRONTEND_IMAGE' RUNTIME_ENV_FILE=\"\$temp_env\" \
+             docker compose --env-file \"\$temp_env\" -f docker-compose.prod.yml up -d --force-recreate --no-deps --wait --wait-timeout 60 nginx"

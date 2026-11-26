@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const DEFAULT_USER_ROLES = ['superadmin', 'admin', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit'];
+export const DEFAULT_USER_ROLES = ['superadmin', 'admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit'];
 export const USER_ROLES = DEFAULT_USER_ROLES;
 export const USER_STATUSES = ['active', 'inactive', 'invited', 'suspended'];
 
@@ -26,6 +26,11 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       unique: true,
+    },
+    designation: {
+      type: String,
+      trim: true,
+      maxlength: 120,
     },
     passwordHash: {
       type: String,
@@ -57,6 +62,18 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+    additionalDirectors: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
+    reportingTo: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
     teams: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -99,6 +116,7 @@ const userSchema = new mongoose.Schema(
       },
     },
     lastLoginAt: Date,
+    passwordChangedAt: Date,
   },
   {
     timestamps: true,
@@ -110,5 +128,7 @@ const userSchema = new mongoose.Schema(
     },
   },
 );
+
+userSchema.index({ reportingTo: 1, status: 1 });
 
 export const User = mongoose.model('User', userSchema);

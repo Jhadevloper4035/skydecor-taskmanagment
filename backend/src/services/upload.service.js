@@ -150,6 +150,12 @@ function isZipDocument(buffer) {
   return buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
 }
 
+function isCompatibleMime(type, mime) {
+  if (!mime || mime === 'application/octet-stream' || mime === 'application/x-ole-storage') return true;
+  if (['docx', 'xlsx', 'pptx'].includes(type.key) && mime === 'application/zip') return true;
+  return type.mimes.includes(mime);
+}
+
 function cleanMetadata(value) {
   return String(value || '')
     .replace(/[^\w .@-]/g, '')
@@ -191,7 +197,7 @@ export function detectUploadType({ originalname, mimetype, buffer, size = buffer
 
   const extension = path.extname(originalname || '').toLowerCase();
   const mime = String(mimetype || '').toLowerCase();
-  const type = TYPES.find((item) => item.extensions.includes(extension) && item.mimes.includes(mime));
+  const type = TYPES.find((item) => item.extensions.includes(extension) && isCompatibleMime(item, mime));
 
   if (!type || !type.matches(buffer)) return null;
   return type;

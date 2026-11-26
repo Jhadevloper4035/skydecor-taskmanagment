@@ -38,6 +38,7 @@ test('upload type detection accepts Word and Excel documents', () => {
     })?.key,
     'docx',
   );
+  assert.equal(detectUploadType({ originalname: 'brief.docx', mimetype: 'application/octet-stream', buffer: zip, size: zip.length })?.key, 'docx');
   assert.equal(detectUploadType({ originalname: 'plan.xls', mimetype: 'application/vnd.ms-excel', buffer: ole, size: ole.length })?.key, 'xls');
   assert.equal(
     detectUploadType({
@@ -48,4 +49,5 @@ test('upload type detection accepts Word and Excel documents', () => {
     })?.key,
     'xlsx',
   );
+  assert.equal(detectUploadType({ originalname: 'plan.xlsx', mimetype: 'application/zip', buffer: zip, size: zip.length })?.key, 'xlsx');
 });

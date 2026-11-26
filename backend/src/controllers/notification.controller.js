@@ -1,6 +1,9 @@
 import { Notification } from '../models/notification.model.js';
 import { Task } from '../models/task.model.js';
 
+const UNREAD_STATUSES = ['sent', 'delivered'];
+const ADMIN_ROLES = ['superadmin', 'admin'];
+
 function senderFrom(user) {
   if (!user) return null;
   return {
@@ -51,7 +54,7 @@ export async function listUnreadNotifications(req, res) {
   const notifications = await Notification.find({
     user: req.user._id,
     channel: 'in-app',
-    status: { $ne: 'read' },
+    status: { $in: UNREAD_STATUSES },
   })
     .sort({ createdAt: 1 })
     .limit(20)
@@ -60,14 +63,39 @@ export async function listUnreadNotifications(req, res) {
   return res.json({ data: await withSenderMetadata(notifications) });
 }
 
+export async function listNotificationHistory(req, res) {
+  const notifications = await Notification.find({
+    user: req.user._id,
+    channel: 'in-app',
+  })
+    .sort({ createdAt: -1 })
+    .limit(1000)
+    .lean();
+
+  return res.json({ data: await withSenderMetadata(notifications) });
+}
+
 export async function markNotificationsRead(req, res) {
   const ids = Array.isArray(req.body.ids) ? req.body.ids : [];
-  if (!ids.length) return res.json({ data: { modifiedCount: 0 } });
+  const markAll = req.body.all === true;
+  if (!markAll && !ids.length) return res.json({ data: { modifiedCount: 0 } });
 
   const result = await Notification.updateMany(
-    { _id: { $in: ids }, user: req.user._id },
+    markAll
+      ? { user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES } }
+      : { _id: { $in: ids }, user: req.user._id },
     { status: 'read', readAt: new Date() },
   );
 
   return res.json({ data: { modifiedCount: result.modifiedCount } });
+}
+
+export async function listFailedEmailNotifications(req, res) {
+  if (!ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  const notifications = await Notification.find({ channel: 'email', status: 'failed', deliveryAttempts: { $gte: 5 } })
+    .populate('user', 'name email role')
+    .sort({ failedAt: -1 })
+    .limit(100)
+    .lean();
+  return res.json({ data: notifications });
 }

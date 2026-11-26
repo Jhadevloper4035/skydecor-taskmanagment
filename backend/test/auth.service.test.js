@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { AuthSession } from '../src/models/auth-session.model.js';
+import { AuditLog } from '../src/models/audit-log.model.js';
 import { BlockedToken } from '../src/models/blocked-token.model.js';
+import { PasswordResetOtp } from '../src/models/password-reset-otp.model.js';
 import { RateLimit } from '../src/models/rate-limit.model.js';
 import { User } from '../src/models/user.model.js';
-import { login } from '../src/controllers/auth.controller.js';
+import { changePassword, login, resetPassword } from '../src/controllers/auth.controller.js';
 import { rateLimit } from '../src/middleware/rate-limit.middleware.js';
 import { createAccessTokenPair, isAccessTokenBlocked, rotateSession } from '../src/services/auth-session.service.js';
-import { hashPassword, verifyPassword } from '../src/services/password.service.js';
+import { createPasswordResetCode, hashPassword, hashPasswordResetCode, verifyPassword, verifyPasswordResetCode } from '../src/services/password.service.js';
 import { createAccessToken, hashRefreshToken, verifyAccessToken } from '../src/services/token.service.js';
 
 const originals = {
@@ -20,7 +22,12 @@ const originals = {
   rateFindOne: RateLimit.findOne,
   rateFindOneAndUpdate: RateLimit.findOneAndUpdate,
   userFindOne: User.findOne,
+  userFindById: User.findById,
   userUpdateOne: User.updateOne,
+  otpFindOne: PasswordResetOtp.findOne,
+  otpFindOneAndDelete: PasswordResetOtp.findOneAndDelete,
+  otpUpdateOne: PasswordResetOtp.updateOne,
+  auditCreate: AuditLog.create,
 };
 
 afterEach(() => {
@@ -33,7 +40,12 @@ afterEach(() => {
   RateLimit.findOne = originals.rateFindOne;
   RateLimit.findOneAndUpdate = originals.rateFindOneAndUpdate;
   User.findOne = originals.userFindOne;
+  User.findById = originals.userFindById;
   User.updateOne = originals.userUpdateOne;
+  PasswordResetOtp.findOne = originals.otpFindOne;
+  PasswordResetOtp.findOneAndDelete = originals.otpFindOneAndDelete;
+  PasswordResetOtp.updateOne = originals.otpUpdateOne;
+  AuditLog.create = originals.auditCreate;
 });
 
 test('password hashing verifies only the original password', async () => {
@@ -41,6 +53,15 @@ test('password hashing verifies only the original password', async () => {
 
   assert.equal(await verifyPassword('secret-password', hash), true);
   assert.equal(await verifyPassword('wrong-password', hash), false);
+});
+
+test('password reset codes are six digits and only their keyed hash verifies', () => {
+  const code = createPasswordResetCode();
+  const codeHash = hashPasswordResetCode(code);
+
+  assert.match(code, /^\d{6}$/);
+  assert.equal(verifyPasswordResetCode(code, codeHash), true);
+  assert.equal(verifyPasswordResetCode('000000', codeHash), code === '000000');
 });
 
 test('access token contains user id and role', () => {
@@ -168,6 +189,90 @@ test('login accepts mobile number as user id', async () => {
   assert.deepEqual(lastLoginUpdate.filter, { _id: 'user-1' });
   assert.ok(lastLoginUpdate.update.$set.lastLoginAt instanceof Date);
   assert.ok(response.body.data.accessToken);
+});
+
+test('password reset consumes the OTP, updates the hash, and revokes sessions', async () => {
+  const code = '123456';
+  const otp = { _id: 'otp-1', attempts: 0, codeHash: hashPasswordResetCode(code) };
+  let userUpdate;
+  let consumedFilter;
+  let revokedFilter;
+  let audit;
+  User.findOne = async () => ({ _id: 'user-1', email: 'user@example.com' });
+  User.updateOne = async (filter, update) => {
+    userUpdate = { filter, update };
+  };
+  PasswordResetOtp.findOne = () => ({ select: async () => otp });
+  PasswordResetOtp.findOneAndDelete = async (filter) => {
+    consumedFilter = filter;
+    return otp;
+  };
+  AuthSession.updateMany = async (filter) => {
+    revokedFilter = filter;
+  };
+  AuditLog.create = async (entry) => {
+    audit = entry;
+  };
+  const response = {
+    clearCookie(name) {
+      this.clearedCookie = name;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+  };
+
+  await resetPassword(
+    { body: { email: 'USER@example.com', code, password: 'new-secret-password' }, ip: '127.0.0.1' },
+    response,
+  );
+
+  assert.equal(consumedFilter.codeHash, hashPasswordResetCode(code));
+  assert.deepEqual(userUpdate.filter, { _id: 'user-1' });
+  assert.equal(await verifyPassword('new-secret-password', userUpdate.update.$set.passwordHash), true);
+  assert.ok(userUpdate.update.$set.passwordChangedAt instanceof Date);
+  assert.deepEqual(revokedFilter, { user: 'user-1', revokedAt: null });
+  assert.deepEqual(audit, { entityType: 'user', entityId: 'user-1', action: 'password-reset', actor: 'user-1', details: 'Password reset verified by email OTP' });
+  assert.equal(response.clearedCookie, 'sales_crm_refresh');
+  assert.match(response.body.data.message, /Password changed/);
+});
+
+test('password change verifies the current password before revoking sessions', async () => {
+  let userUpdate;
+  let revokedFilter;
+  User.findById = () => ({ select: async () => ({ _id: 'user-1', status: 'active', passwordHash: await hashPassword('current-password') }) });
+  User.updateOne = async (filter, update) => {
+    userUpdate = { filter, update };
+  };
+  AuthSession.updateMany = async (filter) => {
+    revokedFilter = filter;
+  };
+  AuditLog.create = async () => {};
+  const response = {
+    clearCookie() {},
+    json(body) {
+      this.body = body;
+      return this;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+  };
+
+  await changePassword(
+    { body: { currentPassword: 'current-password', password: 'new-secret-password' }, user: { _id: 'user-1' }, ip: '127.0.0.1' },
+    response,
+  );
+
+  assert.equal(await verifyPassword('new-secret-password', userUpdate.update.$set.passwordHash), true);
+  assert.deepEqual(revokedFilter, { user: 'user-1', revokedAt: null });
+  assert.match(response.body.data.message, /Password changed/);
 });
 
 test('blocked access token ids are rejected by lookup', async () => {

@@ -105,7 +105,7 @@ export const browsers: BrowserType[] = [
 
 export const pagesList: PageType[] = [
   {
-    path: '/dashboard/analytics',
+    path: '/dashboard',
     views: 4265,
     time: '09m:45s',
     rate: '20.4',

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Button, Col, Dropdown, DropdownItem, DropdownMenu, DropdownToggle, Row } from 'react-bootstrap'
+import { toast } from 'react-toastify'
+import { useNavigate } from 'react-router-dom'
 
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import SimplebarReactClient from '@/components/wrappers/SimplebarReactClient'
 import { apiFetch } from '@/helpers/api'
+import { dispatchNotificationsRead, subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
 
 type AppNotification = {
@@ -11,11 +14,16 @@ type AppNotification = {
   title?: string
   body?: string
   createdAt?: string
+  metadata?: {
+    taskId?: string
+    meetingId?: string
+  }
 }
 
-const NotificationItem = ({ title, body, createdAt }: AppNotification) => {
+const NotificationItem = ({ notification, onOpen }: { notification: AppNotification; onOpen: (notification: AppNotification) => void }) => {
+  const { title, body, createdAt } = notification
   return (
-    <DropdownItem className="py-3 border-bottom text-wrap">
+    <DropdownItem as="button" type="button" onClick={() => onOpen(notification)} className="py-3 border-bottom text-wrap text-start w-100">
       <div className="d-flex">
         <div className="flex-shrink-0">
           <div className="avatar-sm me-2">
@@ -35,6 +43,7 @@ const NotificationItem = ({ title, body, createdAt }: AppNotification) => {
 }
 
 const Notifications = () => {
+  const navigate = useNavigate()
   const token = useAuthStore((state) => state.token)
   const [notificationList, setNotificationList] = useState<AppNotification[]>([])
 
@@ -47,17 +56,40 @@ const Notifications = () => {
   useEffect(() => {
     load().catch(() => setNotificationList([]))
     const timer = window.setInterval(() => load().catch(() => setNotificationList([])), 15000)
-    return () => window.clearInterval(timer)
+    const unsubscribe = subscribeToNotificationsRead(() => load().catch(() => setNotificationList([])))
+    return () => {
+      window.clearInterval(timer)
+      unsubscribe()
+    }
   }, [token])
 
-  const clearAll = async () => {
-    if (!token || !notificationList.length) return
+  const markRead = async (ids: string[], all = false) => {
+    if (!token || (!all && !ids.length)) return
     await apiFetch('/notifications/read', {
       method: 'POST',
       token,
-      body: JSON.stringify({ ids: notificationList.map((item) => item._id) }),
+      body: JSON.stringify(all ? { all: true } : { ids }),
     })
-    setNotificationList([])
+    setNotificationList((current) => all ? [] : current.filter((item) => !ids.includes(item._id)))
+    dispatchNotificationsRead(ids, all)
+  }
+
+  const openNotification = async (notification: AppNotification) => {
+    try {
+      await markRead([notification._id])
+      if (notification.metadata?.taskId) navigate(`/tasks/${notification.metadata.taskId}`)
+      else if (notification.metadata?.meetingId) navigate('/meetings')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to mark notification as read')
+    }
+  }
+
+  const clearAll = async () => {
+    try {
+      await markRead(notificationList.map((item) => item._id), true)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to mark notifications as read')
+    }
   }
 
   return (
@@ -86,7 +118,7 @@ const Notifications = () => {
         </div>
         <SimplebarReactClient style={{ maxHeight: 280 }}>
           {notificationList.length ? notificationList.map((notification) => (
-            <NotificationItem key={notification._id} {...notification} />
+            <NotificationItem key={notification._id} notification={notification} onOpen={openNotification} />
           )) : <div className="py-4 text-center text-muted">No unread notifications</div>}
         </SimplebarReactClient>
         <div className="text-center py-3">

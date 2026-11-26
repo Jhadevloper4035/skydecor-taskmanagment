@@ -19,7 +19,7 @@ export async function authenticate(req, res, next) {
 
   const user = await User.findById(claims.sub);
 
-  if (!user || user.status !== 'active') {
+  if (!user || user.status !== 'active' || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
     return next(authError(401, 'Authentication required'));
   }
 
@@ -37,7 +37,7 @@ export function authorizeRoles(...roles) {
   };
 }
 
-export async function allowFirstSuperadminOrUserManager(req, res, next) {
+export async function allowFirstSuperadminOrAdmin(req, res, next) {
   if (await User.exists()) {
     return authenticate(req, res, (error) => {
       if (error) return next(error);

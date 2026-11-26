@@ -7,7 +7,9 @@ import PageMetaData from '@/components/PageTitle'
 import Spinner from '@/components/Spinner'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
+import type { ApexOptions } from 'apexcharts'
 import type { UserType } from '@/types/auth'
+import ReactApexChart from 'react-apexcharts'
 
 type TaskUser = Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'>
 type Task = {
@@ -19,22 +21,21 @@ type Task = {
   priority: string
   dueDate?: string
   createdAt?: string
+  completedAt?: string
   projectEpic?: string
 }
 
 const taskStatuses = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done']
-const personName = (person?: string | TaskUser) => (typeof person === 'object' ? person.name : 'Unassigned')
-const personId = (person?: string | TaskUser) => (typeof person === 'object' ? person._id : person || '')
-const personRole = (person?: string | TaskUser) => (typeof person === 'object' ? person.role : 'unassigned')
-const dateText = (value?: string) => (value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value)) : 'No date')
+const personId = (person?: string | TaskUser | null) => (person && typeof person === 'object' ? person._id : person || '')
+const personRole = (person?: string | TaskUser | null) => (person && typeof person === 'object' ? person.role : 'unassigned')
 const dayKey = (value: string | Date) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 const isToday = (value?: string) => Boolean(value && dayKey(value) === dayKey(new Date()))
 const isOverdue = (task: Task) => Boolean(task.dueDate && task.status !== 'Done' && new Date(task.dueDate).getTime() < Date.now() && !isToday(task.dueDate))
 const statusColor = (status: string) => (status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : ['In Progress', 'Review', 'Testing'].includes(status) ? 'warning' : 'primary')
-const priorityColor = (priority: string) => (priority === 'Critical' || priority === 'High' ? 'danger' : priority === 'Medium' ? 'warning' : 'success')
 
 const AdminDashboard = () => {
   const token = useAuthStore((state) => state.token)
+  const role = useAuthStore((state) => state.user?.role)
   const [tasks, setTasks] = useState<Task[]>([])
   const [users, setUsers] = useState<TaskUser[]>([])
   const [loading, setLoading] = useState(false)
@@ -50,8 +51,8 @@ const AdminDashboard = () => {
       apiFetch<{ data: TaskUser[] }>('/tasks/assignees', { token }),
     ])
       .then(([taskRes, userRes]) => {
-        setTasks(taskRes.data)
-        setUsers(userRes.data)
+        setTasks(Array.isArray(taskRes.data) ? taskRes.data : [])
+        setUsers(Array.isArray(userRes.data) ? userRes.data : [])
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load task dashboard'))
       .finally(() => setLoading(false))
@@ -63,6 +64,27 @@ const AdminDashboard = () => {
   const blockedTasks = openTasks.filter((task) => task.status === 'Blocked')
   const doneTasks = tasks.filter((task) => task.status === 'Done')
   const completion = tasks.length ? Math.round((doneTasks.length / tasks.length) * 100) : 0
+  const completionPerformance = tasks.reduce(
+    (counts, task) => {
+      if (task.status !== 'Done' || !task.dueDate || !task.completedAt) return counts
+
+      const dueAt = Date.parse(task.dueDate)
+      const completedAt = Date.parse(task.completedAt)
+      if (!Number.isFinite(dueAt) || !Number.isFinite(completedAt)) return counts
+
+      if (completedAt <= dueAt) counts.onTime += 1
+      else counts.delayed += 1
+      return counts
+    },
+    { onTime: 0, delayed: 0 },
+  )
+  const completionChartOptions: ApexOptions = {
+    labels: ['Completed on time', 'Completed late'],
+    colors: ['#22c55e', '#ef4444'],
+    legend: { position: 'bottom' },
+    dataLabels: { enabled: true, formatter: (value) => `${Math.round(Number(value))}%` },
+    tooltip: { y: { formatter: (value) => `${value} task${Number(value) === 1 ? '' : 's'}` } },
+  }
 
   const priorityTasks = useMemo(
     () =>
@@ -113,7 +135,7 @@ const AdminDashboard = () => {
       <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-4">
         <div className="text-muted">Team task overview for ownership, priority, deadlines, and blockers.</div>
         <div className="d-flex gap-2 flex-wrap ms-auto">
-          <Link to="/tasks/create" className="btn btn-primary text-nowrap">Create Task</Link>
+          {role !== 'admin' && <Link to="/tasks/create" className="btn btn-primary text-nowrap">Create Task</Link>}
           <Link to="/tasks/exceeded-deadline" className="btn btn-outline-danger text-nowrap">Exceeded Deadline</Link>
           <Link to="/tasks/all" className="btn btn-outline-primary text-nowrap">All Tasks</Link>
         </div>
@@ -149,41 +171,25 @@ const AdminDashboard = () => {
         <Col xl={7}>
           <Card className="h-100">
             <CardBody>
-              <div className="d-flex justify-content-between align-items-start gap-3 mb-3">
-                <div>
-                  <h4 className="card-title mb-1">Priority Tasks</h4>
-                  <div className="text-muted">Critical, high-priority, blocked, and soonest-due work.</div>
-                </div>
-                <Link to="/tasks/all" className="btn btn-sm btn-outline-secondary text-nowrap">View All</Link>
-              </div>
+              <h4 className="card-title mb-1">Priority Tasks</h4>
+              <div className="text-muted mb-3">Critical, high-priority, blocked, and soonest-due work.</div>
               {!priorityTasks.length ? <Alert variant="info" className="mb-0">No open tasks.</Alert> : (
-                <div className="table-responsive">
-                  <Table hover className="table-nowrap align-middle mb-0">
+                <div style={{ maxHeight: 420, overflowX: 'hidden', overflowY: 'auto' }}>
+                  <Table hover className="align-middle mb-0" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <thead>
                       <tr>
-                        <th>Task</th>
-                        <th>Owner</th>
-                        <th>Due</th>
-                        <th>Status</th>
-                        <th>Priority</th>
-                        <th className="text-end">Action</th>
+                        <th style={{ position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--bs-card-bg)' }}>Task Details</th>
+                        <th className="text-end" style={{ position: 'sticky', top: 0, zIndex: 1, width: '8.5rem', backgroundColor: 'var(--bs-card-bg)' }}>View Task</th>
                       </tr>
                     </thead>
                     <tbody>
                       {priorityTasks.map((task) => (
                         <tr key={task._id}>
-                          <td>
+                          <td className="text-break">
                             <div className="fw-semibold">{task.title}</div>
                             <div className="text-muted fs-13">{task.ticketNumber || 'No ticket'} · {task.projectEpic || 'No project'}</div>
                           </td>
-                          <td>{personName(task.assignee)}</td>
-                          <td>
-                            {dateText(task.dueDate)}
-                            {isOverdue(task) && <Badge bg="danger" className="ms-2">Exceeded Deadline</Badge>}
-                          </td>
-                          <td><Badge bg={statusColor(task.status)}>{task.status}</Badge></td>
-                          <td><Badge bg={priorityColor(task.priority)} text={task.priority === 'Medium' ? 'dark' : undefined}>{task.priority}</Badge></td>
-                          <td className="text-end"><Link to={`/tasks/${task._id}`} className="btn btn-sm btn-outline-primary">Open</Link></td>
+                          <td className="text-end" style={{ width: '8.5rem' }}><Link to={`/tasks/${task._id}`} className="btn btn-sm btn-outline-primary text-nowrap">View Task</Link></td>
                         </tr>
                       ))}
                     </tbody>
@@ -216,6 +222,18 @@ const AdminDashboard = () => {
           </Card>
         </Col>
       </Row>
+
+      <Card className="mb-4">
+        <CardBody>
+          <h4 className="card-title mb-1">Completed Task Performance</h4>
+          <div className="text-muted mb-3">Completed on or before deadline versus completed after deadline.</div>
+          {completionPerformance.onTime + completionPerformance.delayed ? (
+            <ReactApexChart options={completionChartOptions} series={[completionPerformance.onTime, completionPerformance.delayed]} type="pie" height={300} />
+          ) : (
+            <Alert variant="info" className="mb-0">No completed tasks with both a deadline and completion time are available yet.</Alert>
+          )}
+        </CardBody>
+      </Card>
 
       <Card className="mb-4">
         <CardBody>
