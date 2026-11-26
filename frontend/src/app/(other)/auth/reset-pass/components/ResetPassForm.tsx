@@ -3,6 +3,7 @@ import { Alert, Button, Form } from 'react-bootstrap'
 import { useSearchParams } from 'react-router-dom'
 
 import { apiFetch } from '@/helpers/api'
+import { useNotificationContext } from '@/context/useNotificationContext'
 import { useAuthStore } from '@/store/authStore'
 
 const ResetPassForm = () => {
@@ -15,6 +16,7 @@ const ResetPassForm = () => {
   const [complete, setComplete] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const { showNotification } = useNotificationContext()
 
   const requestCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -23,8 +25,11 @@ const ResetPassForm = () => {
     try {
       await apiFetch('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email }) })
       setCodeSent(true)
+      showNotification({ message: 'If an active account uses this email, a verification code has been sent. Check your inbox and spam folder.', variant: 'info', delay: 6000 })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to send the reset code')
+      const message = cause instanceof Error ? cause.message : 'Unable to send the reset code'
+      setError(message)
+      showNotification({ message, variant: 'danger', delay: 6000 })
     } finally {
       setLoading(false)
     }
@@ -34,6 +39,7 @@ const ResetPassForm = () => {
     event.preventDefault()
     if (password !== confirmPassword) {
       setError('Passwords do not match')
+      showNotification({ message: 'Passwords do not match', variant: 'danger', delay: 6000 })
       return
     }
     setLoading(true)
@@ -43,7 +49,9 @@ const ResetPassForm = () => {
       useAuthStore.getState().clearSession()
       setComplete(true)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to change password')
+      const message = cause instanceof Error ? cause.message : 'Unable to change password'
+      setError(message)
+      showNotification({ message, variant: 'danger', delay: 6000 })
     } finally {
       setLoading(false)
     }
@@ -66,7 +74,7 @@ const ResetPassForm = () => {
         </form>
       ) : (
         <form className="authentication-form" onSubmit={changePassword}>
-          <Alert variant="info">Enter the six-digit verification code sent to {email}.</Alert>
+          <Alert variant="info">If an active account uses {email}, a six-digit code has been sent. Check your inbox and spam folder. If you don’t receive one, check the email address or contact your administrator.</Alert>
           <Form.Group className="mb-3" controlId="reset-code">
             <Form.Label>Verification code</Form.Label>
             <Form.Control required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} autoComplete="one-time-code" />

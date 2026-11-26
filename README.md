@@ -114,3 +114,5 @@ ssh-keyscan -H your-lightsail-host
 Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. Three sequential jobs build and test the application, build and push both Docker images, then connect to Lightsail and deploy the images for that commit with `docker compose up --wait`. Each production job uses the GitHub production environment and may require its configured approval.
 
 To apply changed GitHub secrets, run the workflow again or push to `main`. Editing the local ignored `.env.production` file does not update GitHub secrets.
+
+The production `MONGODB_URI` must include its database name in the URI path (for example, `/production` before any query string). The backend refuses to start in production if the name is missing or is `test`, preventing MongoDB's default `test` database from being used. Development uses its configured URI unchanged.

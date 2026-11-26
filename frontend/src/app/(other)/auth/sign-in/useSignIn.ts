@@ -43,7 +43,8 @@ const useSignIn = () => {
       redirectUser(session.user.role)
       showNotification({ message: 'Successfully logged in.', variant: 'success' })
     } catch (e) {
-      showNotification({ message: e instanceof Error ? e.message : 'Login failed', variant: 'danger' })
+      const message = e instanceof Error ? e.message : 'Unable to sign in. Please try again.'
+      showNotification({ message: message === 'Invalid user ID or password' ? 'We couldn’t sign you in. Check your user ID and password, or contact your administrator.' : message, variant: 'danger', delay: 6000 })
     }
   })
 
