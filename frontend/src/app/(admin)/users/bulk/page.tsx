@@ -86,11 +86,12 @@ const BulkUsers = () => {
       <ul>
         <li>Keep the seven column headings and their order. Name, email, phone and role are required.</li>
         <li>Role must be an existing account type; admin accounts cannot be imported. Duplicate emails are rejected, never updated.</li>
-        <li>Use the active reporting person’s email in managerEmail. Managers report to directors, and team leads report to managers. Put reporting people first or create them beforehand.</li>
+        <li>Use the reporting person’s email in managerEmail: managers report to directors, team leads to managers, and team members to team leads. Directors leave this field empty.</li>
+        <li>Users are created in hierarchy order: directors, managers, team leads, then team members. Reporting people can be in the same file or already active in the system.</li>
         <li>Designation and timezone are optional; timezone defaults to UTC and must be an IANA timezone such as Asia/Kolkata. Format phone numbers as text in Excel.</li>
         <li>Accounts are active. No passwords are included in the file. Send account emails below so users can set their own password.</li>
       </ul>
-      <a download="bulk-users-sample.csv" href={'data:text/csv;charset=utf-8,' + encodeURIComponent('name,email,phone,role,managerEmail,designation,timezone\nExample User,user@example.com,+919876543210,sales,,,Asia/Kolkata\n')}>Download sample for Excel (CSV)</a>
+      <a download="bulk-users-sample.csv" href={'data:text/csv;charset=utf-8,' + encodeURIComponent('name,email,phone,role,managerEmail,designation,timezone\nExample Director,director@example.com,+919876543210,director,,,Asia/Kolkata\nExample Manager,manager@example.com,+919876543211,manager,director@example.com,,Asia/Kolkata\nExample Lead,lead@example.com,+919876543212,team-lead,manager@example.com,,Asia/Kolkata\nExample Member,member@example.com,+919876543213,sales,lead@example.com,,Asia/Kolkata\n')}>Download sample for Excel (CSV)</a>
       <Form.Group className="my-3"><Form.Label>CSV file</Form.Label><Form.Control type="file" accept=".csv,text/csv" onChange={loadFile} disabled={busy} /></Form.Group>
       {error && <Alert variant="danger" role="alert">{error}</Alert>}
       {message && <Alert variant="info" role="status">{message}</Alert>}

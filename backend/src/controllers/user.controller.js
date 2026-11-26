@@ -214,7 +214,13 @@ export async function bulkCreateUsers(req, res) {
     return res.status(400).json({ error: { message: 'Provide between 1 and 100 users' } });
   }
   const results = [];
-  for (const [index, row] of rows.entries()) {
+  const roleOrder = new Map([['director', 0], ['manager', 1], ['team-lead', 2]]);
+  const orderedRows = rows.map((row, index) => ({ row, index })).sort((a, b) => {
+    const roleA = typeof a.row?.role === 'string' ? a.row.role.trim().toLowerCase() : '';
+    const roleB = typeof b.row?.role === 'string' ? b.row.role.trim().toLowerCase() : '';
+    return (roleOrder.get(roleA) ?? 3) - (roleOrder.get(roleB) ?? 3) || a.index - b.index;
+  });
+  for (const { index, row } of orderedRows) {
     const fail = (message) => results.push({ row: index + 2, status: 'failed', message });
     if (!row || typeof row !== 'object' || Array.isArray(row) || ['name', 'email', 'phone', 'role', 'managerEmail', 'designation', 'timezone'].some((key) => row[key] !== undefined && typeof row[key] !== 'string')) {
       fail('Invalid row values');
@@ -229,6 +235,10 @@ export async function bulkCreateUsers(req, res) {
     }
     if (normalizedRole === 'admin' || normalizedRole === 'superadmin' || !(await Role.exists({ name: normalizedRole }))) {
       fail('Select an existing non-admin account type');
+      continue;
+    }
+    if (normalizedRole !== 'director' && !managerEmail.trim()) {
+      fail(normalizedRole === 'manager' ? 'Managers must report to a director' : normalizedRole === 'team-lead' ? 'Team leads must report to a manager' : 'Team members must report to a team lead');
       continue;
     }
     const manager = managerEmail.trim() ? await User.findOne({ email: managerEmail.trim().toLowerCase(), status: 'active' }).select('_id') : null;
@@ -259,7 +269,7 @@ export async function bulkCreateUsers(req, res) {
       else { console.error('Bulk user creation failed', { row: index + 2, code: error.code }); fail('Unable to create user'); }
     }
   }
-  return res.json({ data: results });
+  return res.json({ data: results.sort((a, b) => a.row - b.row) });
 }
 
 export async function sendAccountEmails(req, res) {
