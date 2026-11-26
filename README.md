@@ -100,6 +100,6 @@ Generate the known-hosts value from a trusted administrator machine, verify its 
 ssh-keyscan -H your-lightsail-host
 ```
 
-Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. It runs backend checks, frontend lint/build, builds and pushes both Docker images, uploads the Compose and Nginx configuration, and deploys with `docker compose up --wait`.
+Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. Three sequential jobs build and test the application, build and push both Docker images, then connect to Lightsail and deploy the images for that commit with `docker compose up --wait`. Each production job uses the GitHub production environment and may require its configured approval.
 
 To apply changed GitHub secrets, run the workflow again or push to `main`. Editing the local ignored `.env.production` file does not update GitHub secrets.

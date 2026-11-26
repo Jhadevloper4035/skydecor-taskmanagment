@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  build-and-test:
+    name: Build and test
     runs-on: ubuntu-latest
 
     steps:
@@ -49,8 +50,52 @@ jobs:
           npm run lint
           npm run build
 
-  build-and-deploy:
-    needs: test
+  docker-push:
+    name: Build and push Docker images
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate image configuration
+        run: |
+          test -n "$DOCKERHUB_USERNAME"
+          test -n "$VITE_API_BASE_URL"
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          target: prod
+          push: true
+          tags: |
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:${{ github.sha }}
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:latest
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          target: prod
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=${{ env.VITE_API_BASE_URL }}
+          tags: |
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:${{ github.sha }}
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:latest
+
+  deploy:
+    name: Deploy to Lightsail
+    needs: docker-push
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -145,33 +190,6 @@ jobs:
           const contents = Object.entries(values).map(([name, value]) => `${name}='${value.replace(/'/g, "\\'")}'`).join('\n') + '\n';
           fs.writeFileSync(`${process.env.RUNNER_TEMP}/task-production.env`, contents, { mode: 0o600 });
           NODE
-
-      - uses: docker/login-action@v3
-        with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push backend
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          target: prod
-          push: true
-          tags: |
-            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:${{ github.sha }}
-            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-backend:latest
-
-      - name: Build and push frontend
-        uses: docker/build-push-action@v6
-        with:
-          context: frontend
-          target: prod
-          push: true
-          build-args: |
-            VITE_API_BASE_URL=${{ env.VITE_API_BASE_URL }}
-          tags: |
-            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:${{ github.sha }}
-            docker.io/${{ env.DOCKERHUB_USERNAME }}/skydecor-task-frontend:latest
 
       - name: Configure trusted SSH connection
         run: |
