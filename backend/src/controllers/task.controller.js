@@ -8,13 +8,13 @@ import { recordAudit } from '../services/audit.service.js';
 import { notifyUsers } from '../services/notification.service.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const TASK_MANAGEMENT_ADMIN_ROLES = ['superadmin'];
-const TASK_MONITORING_ROLES = ['superadmin', 'admin'];
+const TASK_MANAGEMENT_ADMIN_ROLES = ['admin'];
+const TASK_MONITORING_ROLES = ['admin'];
 const TASK_ASSIGNER_ROLES = [...TASK_MANAGEMENT_ADMIN_ROLES, 'director', 'manager', 'team-lead'];
 const LEADERBOARD_LEVELS = {
   manager: { roles: ['manager'] },
   'team-lead': { roles: ['team-lead'] },
-  individual: { excludedRoles: ['superadmin', 'admin', 'director', 'manager', 'team-lead'] },
+  individual: { excludedRoles: ['admin', 'director', 'manager', 'team-lead'] },
 };
 
 function canManageAllTasks(user) {
@@ -25,19 +25,15 @@ function canMonitorAllTasks(user) {
   return TASK_MONITORING_ROLES.includes(user.role);
 }
 
-function isMonitoringOnlyAdmin(user) {
-  return user?.role === 'admin';
-}
-
 function canAssignTasks(user) {
   return TASK_ASSIGNER_ROLES.includes(user.role);
 }
 
 function canAssignToRole(user, assigneeRole) {
-  if (canManageAllTasks(user)) return assigneeRole !== 'superadmin';
+  if (canManageAllTasks(user)) return assigneeRole !== 'admin';
   if (user.role === 'director') return assigneeRole === 'manager';
   if (user.role === 'manager') return assigneeRole === 'team-lead';
-  if (user.role === 'team-lead') return !['superadmin', 'admin', 'director', 'manager', 'team-lead'].includes(assigneeRole);
+  if (user.role === 'team-lead') return !['admin', 'director', 'manager', 'team-lead'].includes(assigneeRole);
   return false;
 }
 
@@ -129,14 +125,12 @@ function isReadOnlyTaskUser(user, task) {
 }
 
 function canUpdateTask(user, task) {
-  if (isMonitoringOnlyAdmin(user)) return false;
   if (canManageAllTasks(user)) return true;
   return [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
     .some((person) => userId(person) === userId(user));
 }
 
 function canEditTaskDetails(user, task) {
-  if (isMonitoringOnlyAdmin(user)) return false;
   return canManageAllTasks(user) || [task.createdBy, task.accountableOwner]
     .some((person) => userId(person) === userId(user));
 }
@@ -249,7 +243,7 @@ async function taskData(task) {
 }
 
 async function findAssignee(user, id) {
-  if (canManageAllTasks(user)) return User.findOne({ _id: id, status: 'active', role: { $ne: 'superadmin' } });
+  if (canManageAllTasks(user)) return User.findOne({ _id: id, status: 'active', role: { $ne: 'admin' } });
   const reports = await directReports(user._id, 'name email role status manager reportingTo');
   return reports.find((report) => userId(report) === String(id) && canAssignToRole(user, report.role)) || null;
 }
@@ -376,7 +370,7 @@ export async function listTaskAssignees(req, res) {
   if (!canAssignTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
   let users;
   if (canManageAllTasks(req.user)) {
-    users = await User.find({ status: 'active', role: { $ne: 'superadmin' } }).select('name email role status manager reportingTo').sort({ name: 1 }).limit(1000);
+    users = await User.find({ status: 'active', role: { $ne: 'admin' } }).select('name email role status manager reportingTo').sort({ name: 1 }).limit(1000);
   } else {
     const reports = await directReports(req.user._id, 'name email role status manager reportingTo');
     users = reports
@@ -549,10 +543,6 @@ export async function createTask(req, res) {
 }
 
 export async function updateTask(req, res) {
-  if (isMonitoringOnlyAdmin(req.user)) {
-    return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
-  }
-
   const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
@@ -674,8 +664,6 @@ export async function updateTask(req, res) {
 }
 
 export async function submitTaskForReview(req, res) {
-  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
-
   const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
   if (task.status === 'Done') return res.status(409).json({ error: { message: 'Completed tasks cannot be submitted' } });
@@ -709,8 +697,6 @@ export async function submitTaskForReview(req, res) {
 }
 
 export async function rejectTask(req, res) {
-  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
-
   const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
   if (task.status !== 'Review') return res.status(409).json({ error: { message: 'Only tasks in review can be rejected' } });
@@ -738,8 +724,6 @@ export async function rejectTask(req, res) {
 }
 
 export async function addTaskNote(req, res) {
-  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
-
   const task = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });
@@ -836,8 +820,6 @@ export async function delegateTask(req, res) {
 }
 
 export async function deleteTask(req, res) {
-  if (isMonitoringOnlyAdmin(req.user)) return res.status(403).json({ error: { message: 'Administrators have monitoring-only task access' } });
-
   const task = await Task.findOne({ _id: req.params.id });
   if (!task) {
     return res.status(404).json({ error: { message: 'Task not found' } });

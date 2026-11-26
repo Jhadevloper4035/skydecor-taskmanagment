@@ -11,14 +11,14 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'iconamoon:home-duotone',
     label: 'Dashboard',
     url: '/dashboard',
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     key: 'dashboard-sales',
     icon: 'iconamoon:home-duotone',
     label: 'Dashboard',
     url: '/dashboard/sales',
-    excludeRoles: ['superadmin', 'admin'],
+    excludeRoles: ['admin'],
   },
 
   {
@@ -63,21 +63,21 @@ export const MENU_ITEMS: MenuItemType[] = [
         label: 'Create Task',
         url: '/tasks/create',
         parentKey: 'task-management',
-        roles: ['superadmin', 'director', 'manager', 'team-lead'],
+        roles: ['admin', 'director', 'manager', 'team-lead'],
       },
       {
         key: 'project-configuration',
         label: 'Projects & Milestones',
         url: '/projects',
         parentKey: 'task-management',
-        roles: ['superadmin'],
+        roles: ['admin'],
       },
       {
         key: 'tasks-all',
         label: 'All Tasks',
         url: '/tasks/all',
         parentKey: 'task-management',
-        roles: ['superadmin', 'admin', 'director'],
+        roles: ['admin', 'director'],
       },
       {
         key: 'tasks-created-by-me',
@@ -140,7 +140,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'users',
     label: 'USERS',
     isTitle: true,
-    roles: ['superadmin', 'admin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     key: 'user-management',
@@ -158,14 +158,14 @@ export const MENU_ITEMS: MenuItemType[] = [
         label: 'All Users',
         url: '/users',
         parentKey: 'user-management',
-        roles: ['superadmin', 'admin', 'director', 'manager'],
+        roles: ['admin', 'director', 'manager'],
       },
       {
         key: 'all-team-hierarchy',
         label: 'All Team Hierarchy',
         url: '/users/hierarchy',
         parentKey: 'user-management',
-        roles: ['superadmin', 'admin'],
+        roles: ['admin'],
       },
       {
         key: 'team-hierarchy',
@@ -179,7 +179,7 @@ export const MENU_ITEMS: MenuItemType[] = [
         label: 'Create User',
         url: '/users/create',
         parentKey: 'user-management',
-        roles: ['superadmin', 'admin'],
+        roles: ['admin'],
       },
     ],
   },
@@ -187,14 +187,14 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'custom',
     label: 'Custom',
     isTitle: true,
-    roles: ['superadmin'],
+    roles: ['admin'],
   },
   {
     key: 'pages',
     label: 'Pages',
     isTitle: false,
     icon: 'iconamoon:copy-duotone',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'page-welcome',
@@ -257,19 +257,19 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'iconamoon:gift-duotone',
     label: 'Widgets',
     url: '/widgets',
-    roles: ['superadmin'],
+    roles: ['admin'],
   },
   {
     key: 'components',
     label: 'COMPONENTS',
     isTitle: true,
-    roles: ['superadmin'],
+    roles: ['admin'],
   },
   {
     key: 'base-ui',
     icon: 'iconamoon:briefcase-duotone',
     label: 'Base UI',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'base-ui-accordions',
@@ -403,7 +403,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'advanced-ui',
     icon: 'iconamoon:component-duotone',
     label: 'Advanced UI',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'advanced-ui-ratings',
@@ -441,7 +441,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'charts',
     icon: 'iconamoon:3d-duotone',
     label: 'Charts',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'charts-area',
@@ -545,7 +545,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'forms',
     icon: 'iconamoon:cheque-duotone',
     label: 'Forms',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'forms-basic-elements',
@@ -619,7 +619,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'tables',
     icon: 'iconamoon:box-duotone',
     label: 'Tables',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'tables-basic',
@@ -639,7 +639,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'icons',
     icon: 'iconamoon:lightning-1-duotone',
     label: 'Icons',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'icons-boxicons',
@@ -659,7 +659,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'maps',
     icon: 'iconamoon:location-pin-duotone',
     label: 'Maps',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'maps-google',
@@ -679,13 +679,13 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'badge-menu',
     icon: 'iconamoon:badge-duotone',
     label: 'Badge Menu',
-    roles: ['superadmin'],
+    roles: ['admin'],
   },
   {
     key: 'menuitem',
     icon: 'iconamoon:folder-add-duotone',
     label: 'Menu Item',
-    roles: ['superadmin'],
+    roles: ['admin'],
     children: [
       {
         key: 'menu-item-1',
@@ -711,6 +711,6 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'iconamoon:unavailable-duotone',
     label: 'Disabled Item',
     isDisabled: true,
-    roles: ['superadmin'],
+    roles: ['admin'],
   },
 ]

@@ -14,7 +14,7 @@ const ManagerTeamPage = () => {
   const error = useUserManagementStore((state) => state.error)
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
-  const canManageUsers = user?.role === 'superadmin' || user?.role === 'admin'
+  const canManageUsers = user?.role === 'admin'
   const manager = users.find((item) => item._id === managerId && ['manager', 'team-lead'].includes(item.role))
   const team = useMemo(() => users.filter((item) => item.manager === managerId), [managerId, users])
 

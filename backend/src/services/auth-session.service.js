@@ -72,7 +72,7 @@ export async function rotateSession(refreshToken, req) {
     return null;
   }
 
-  if (session.user?.status !== 'active') {
+  if (session.user?.status !== 'active' || session.user?.role === 'superadmin') {
     return null;
   }
 

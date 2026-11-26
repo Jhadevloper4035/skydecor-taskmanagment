@@ -81,7 +81,7 @@ export async function login(req, res) {
 
   const user = await User.findOne({ $or: loginFilters }).select('+passwordHash');
 
-  if (!user || user.status !== 'active' || !(await verifyPassword(password, user.passwordHash))) {
+  if (!user || user.status !== 'active' || user.role === 'superadmin' || !(await verifyPassword(password, user.passwordHash))) {
     logAuth('auth.login.failed', req, { identifier: normalizedIdentifier });
     return res.status(401).json({ error: { message: 'Invalid user ID or password' } });
   }

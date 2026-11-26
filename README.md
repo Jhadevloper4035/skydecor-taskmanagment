@@ -35,6 +35,17 @@ Production uses MongoDB Atlas and S3. Do not add a local MongoDB service to Dock
 
 ## Seed Data
 
+For a fresh production database, visit `/auth/setup-admin` and enter the production `AUTH_SECRET` to create the first admin. Setup is rate-limited, is unavailable once any user exists, and records a permanent first-setup claim. Never send the secret over HTTP. If a server crash leaves setup unavailable before an account was created, an administrator must investigate the `setup_locks` collection before retrying.
+
+Existing installations with a legacy superadmin must migrate that account. The migration keeps an existing admin and deactivates the legacy account without deleting its history; if there is no admin, it promotes the existing active superadmin instead. It refuses to guess if there are multiple accounts. After taking a verified production database backup and deploying the new backend, find the backend container with `docker ps`, then run a dry run and inspect the result:
+
+```sh
+docker exec BACKEND_CONTAINER node scripts/migrate-admin-role.js
+docker exec BACKEND_CONTAINER node scripts/migrate-admin-role.js --apply
+```
+
+Replace `BACKEND_CONTAINER` with the backend container name. The second command changes production users; run it only after reviewing the dry run. A migrated account must sign in again.
+
 ```sh
 cd backend
 npm run db:seed
@@ -44,7 +55,7 @@ The seed creates roles, users, and starter task records in MongoDB Atlas. Keep s
 
 ## Task Management Flow
 
-1. Admin or superadmin creates a task with title, assignee, deadline, status, priority, labels, blockers, notes, and definition of done.
+1. Admin creates a task with title, assignee, deadline, status, priority, labels, blockers, notes, and definition of done.
 2. Every task gets a unique ticket number in `T-######` format.
 3. Attachments upload before the task is saved. Upload progress is shown, and save is blocked until upload succeeds.
 4. Uploaded files are stored through S3 and shown with download buttons on task detail pages for both admin and assigned users.

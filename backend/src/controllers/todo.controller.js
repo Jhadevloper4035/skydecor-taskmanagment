@@ -2,7 +2,7 @@ import { Todo, TODO_PRIORITIES, TODO_STATUSES } from '../models/todo.model.js';
 import { User } from '../models/user.model.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const ADMIN_ROLES = ['superadmin', 'admin'];
+const ADMIN_ROLES = ['admin'];
 
 function canManageTodos(user) {
   return ADMIN_ROLES.includes(user.role);

@@ -7,7 +7,6 @@ function authError(statusCode, message) {
   error.statusCode = statusCode;
   return error;
 }
-
 export async function authenticate(req, res, next) {
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -19,7 +18,7 @@ export async function authenticate(req, res, next) {
 
   const user = await User.findById(claims.sub);
 
-  if (!user || user.status !== 'active' || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
+  if (!user || user.status !== 'active' || user.role === 'superadmin' || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
     return next(authError(401, 'Authentication required'));
   }
 
@@ -35,19 +34,4 @@ export function authorizeRoles(...roles) {
 
     return next();
   };
-}
-
-export async function allowFirstSuperadminOrAdmin(req, res, next) {
-  if (await User.exists()) {
-    return authenticate(req, res, (error) => {
-      if (error) return next(error);
-      return authorizeRoles('superadmin', 'admin')(req, res, next);
-    });
-  }
-
-  if (req.body?.role !== 'superadmin') {
-    return next(authError(403, 'First user must be superadmin'));
-  }
-
-  return next();
 }

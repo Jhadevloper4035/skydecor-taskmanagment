@@ -1,6 +1,6 @@
 import { User } from '../models/user.model.js';
 
-const PRIVILEGED_ROLES = ['superadmin', 'admin'];
+const PRIVILEGED_ROLES = ['admin'];
 
 export function directReportFilter(userId) {
   return {

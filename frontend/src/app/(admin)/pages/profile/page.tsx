@@ -36,7 +36,7 @@ const Profile = () => {
   const [tasks, setTasks] = useState<Task[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const title = user?.role === 'superadmin' || user?.role === 'admin' ? 'Task Dashboard' : 'My Task Dashboard'
+  const title = user?.role === 'admin' ? 'Task Dashboard' : 'My Task Dashboard'
 
   useEffect(() => {
     if (!token) return
@@ -85,7 +85,7 @@ const Profile = () => {
                 <div className="text-muted fs-13">{item.label}</div>
                 <div className="d-flex align-items-center justify-content-between mt-2">
                   <h3 className="mb-0">{item.value}</h3>
-                  <Badge bg={item.variant} text={item.variant === 'warning' ? 'dark' : undefined}>{user?.role === 'superadmin' || user?.role === 'admin' ? 'Tasks' : 'Mine'}</Badge>
+                  <Badge bg={item.variant} text={item.variant === 'warning' ? 'dark' : undefined}>{user?.role === 'admin' ? 'Tasks' : 'Mine'}</Badge>
                 </div>
               </CardBody>
             </Card>

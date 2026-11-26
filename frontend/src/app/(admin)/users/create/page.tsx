@@ -8,7 +8,7 @@ import type { UserType } from '@/types/auth'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, InputGroup, Modal, Row } from 'react-bootstrap'
 
-const privilegedRoles = ['superadmin', 'admin']
+const privilegedRoles = ['admin']
 const nonReportingRoles = [...privilegedRoles, 'director']
 const statuses = ['active', 'inactive', 'invited', 'suspended'] as const
 const leadershipRoles = ['director', 'manager', 'team-lead']
@@ -56,7 +56,7 @@ const CreateUserPage = () => {
   const [addDepartment, setAddDepartment] = useState(false)
   const [departmentName, setDepartmentName] = useState('')
   const [departmentCode, setDepartmentCode] = useState('')
-  const isAdmin = user?.role === 'superadmin' || user?.role === 'admin'
+  const isAdmin = user?.role === 'admin'
   const canManageUsers = isAdmin
   const pageTitle = 'Create User'
   const createRoles = useMemo(() => {

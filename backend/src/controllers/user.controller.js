@@ -3,7 +3,7 @@ import { descendantIds } from '../services/hierarchy.service.js';
 import { hashPassword } from '../services/password.service.js';
 import { queueWelcomeEmail } from '../services/notification.service.js';
 
-const PRIVILEGED_ROLES = ['superadmin', 'admin'];
+const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
 const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone'];
 const MAX_MANAGER_TEAM_SIZE = 20;
@@ -27,10 +27,6 @@ async function roleLimitError(role, currentUserId) {
   if (currentUserId) filter._id = { $ne: currentUserId };
 
   return (await User.exists(filter)) ? `Only one ${role} is allowed` : '';
-}
-
-function adminCanManage(actor, targetUser) {
-  return actor?.role === 'admin' ? !PRIVILEGED_ROLES.includes(targetUser.role) : true;
 }
 
 function directorManagerFilter(directorId) {
@@ -135,6 +131,7 @@ async function managerCanChange(currentUser, update) {
 }
 
 export async function createUser(req, res) {
+  const requestedRole = typeof req.body.role === 'string' ? req.body.role.trim().toLowerCase() : req.body.role;
   if (req.user && !PRIVILEGED_ROLES.includes(req.user.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can create users' } });
   }
@@ -142,21 +139,25 @@ export async function createUser(req, res) {
   if (!req.body.password) {
     return res.status(400).json({ error: { message: 'Password is required' } });
   }
+  if (requestedRole === 'superadmin') {
+    return res.status(400).json({ error: { message: 'This role is no longer available' } });
+  }
+  if (req.user && requestedRole === 'admin') {
+    return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
+  }
 
   if (!String(req.body.phone || '').trim()) {
     return res.status(400).json({ error: { message: 'Mobile number is required' } });
   }
 
-  if (req.user?.role === 'admin' && PRIVILEGED_ROLES.includes(req.body.role)) {
-    return res.status(403).json({ error: { message: 'Admins can create non-privileged users only' } });
-  }
 
-  const roleError = await roleLimitError(req.body.role);
+  const roleError = await roleLimitError(requestedRole);
   if (roleError) {
     return res.status(400).json({ error: { message: roleError } });
   }
 
   const userData = allowedUserUpdate(stripPassword(req.body));
+  if (requestedRole !== undefined) userData.role = requestedRole;
   const role = userData.role || 'sales';
   const suppliedReportingTo = userData.reportingTo !== undefined;
   if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
@@ -206,7 +207,7 @@ export async function listUsers(req, res) {
     return res.json({ data: users });
   }
 
-  const filter = req.user?.role === 'admin' ? { role: { $nin: PRIVILEGED_ROLES } } : {};
+  const filter = {};
   const users = await User.find(filter).sort({ createdAt: -1 }).limit(50);
   res.json({ data: users });
 }
@@ -231,10 +232,6 @@ export async function getUser(req, res) {
     return res.status(404).json({ error: { message: 'User not found' } });
   }
 
-  if (!adminCanManage(req.user, user)) {
-    return res.status(403).json({ error: { message: 'Admins can manage non-privileged users only' } });
-  }
-
   const scopeError = await managerScopeError(req.user, user.role, user.manager, (user.additionalDirectors || []).map(String));
   if (scopeError) {
     return res.status(403).json({ error: { message: scopeError } });
@@ -244,15 +241,22 @@ export async function getUser(req, res) {
 }
 export async function updateUser(req, res) {
   const update = allowedUserUpdate(stripPassword(req.body));
+  if (typeof update.role === 'string') update.role = update.role.trim().toLowerCase();
+  if (update.role === 'superadmin') {
+    return res.status(400).json({ error: { message: 'This role is no longer available' } });
+  }
   const currentUser = await User.findById(req.params.id);
 
   if (!currentUser) {
     return res.status(404).json({ error: { message: 'User not found' } });
   }
-
-  if (!adminCanManage(req.user, currentUser) || (req.user?.role === 'admin' && update.role && PRIVILEGED_ROLES.includes(update.role))) {
-    return res.status(403).json({ error: { message: 'Admins can manage non-privileged users only' } });
+  if (update.role === 'admin' && currentUser.role !== 'admin') {
+    return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
   }
+  if (currentUser.role === 'admin' && update.status && update.status !== 'active') {
+    return res.status(400).json({ error: { message: 'The admin account must remain active' } });
+  }
+
   const suppliedReportingTo = update.reportingTo !== undefined;
   if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can configure reporting relationships' } });

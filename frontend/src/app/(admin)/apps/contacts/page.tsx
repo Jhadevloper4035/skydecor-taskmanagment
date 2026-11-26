@@ -9,7 +9,7 @@ import { useUserManagementStore } from '@/store/userManagementStore'
 import type { UserType } from '@/types/auth'
 
 const roleBadge = (role: UserType['role']) => {
-  if (role === 'superadmin') return 'danger'
+  if (role === 'admin') return 'danger'
   if (role === 'admin') return 'primary'
   return 'success'
 }
@@ -32,7 +32,6 @@ const initials = (name: string) =>
 const fallbackValues = (user: UserType, index: number) => {
   const cities = ['Ahmedabad, Gujarat', 'Mumbai, Maharashtra', 'Delhi NCR', 'Bengaluru, Karnataka']
   const teams: Record<string, string> = {
-    superadmin: 'Executive Office',
     admin: 'Administration',
     director: 'Director Team',
     sales: 'Sales Team',

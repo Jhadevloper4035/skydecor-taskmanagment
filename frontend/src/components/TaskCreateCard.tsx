@@ -90,10 +90,10 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const [uploadFailed, setUploadFailed] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const canAssign = ['superadmin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const canAssign = ['admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
   const assigneeLabel = user?.role === 'director' ? 'manager' : user?.role === 'manager' ? 'team lead' : user?.role === 'team-lead' ? 'team member' : 'assignee'
   const uploading = pendingUploads > 0
-  const canEditExistingTask = !taskId || user?.role === 'superadmin' || taskOwnerIds.includes(user?._id || '')
+  const canEditExistingTask = !taskId || user?.role === 'admin' || taskOwnerIds.includes(user?._id || '')
 
   const updatePendingUploads = (change: number) => {
     pendingUploadsRef.current = Math.max(0, pendingUploadsRef.current + change)

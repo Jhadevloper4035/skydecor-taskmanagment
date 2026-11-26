@@ -1,7 +1,7 @@
 import { Role, ensureDefaultRoles } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 
-const PRIVILEGED_ROLES = ['superadmin', 'admin'];
+const PRIVILEGED_ROLES = ['admin'];
 
 function roleName(value) {
   return String(value || '')
@@ -12,7 +12,7 @@ function roleName(value) {
 
 export async function listRoles(req, res) {
   await ensureDefaultRoles();
-  const roles = await Role.find().sort({ system: -1, name: 1 }).limit(100);
+  const roles = await Role.find({ name: { $ne: 'superadmin' } }).sort({ system: -1, name: 1 }).limit(100);
   res.json({ data: roles });
 }
 
@@ -24,8 +24,10 @@ export async function createRole(req, res) {
     return res.status(400).json({ error: { message: 'Role name is required' } });
   }
 
-  if (PRIVILEGED_ROLES.includes(name) && req.user?.role !== 'superadmin') {
-    return res.status(403).json({ error: { message: 'Only superadmin can create privileged roles' } });
+  if (name === 'superadmin') return res.status(400).json({ error: { message: 'This role is no longer available' } });
+
+  if (PRIVILEGED_ROLES.includes(name) && req.user?.role !== 'admin') {
+    return res.status(403).json({ error: { message: 'Only admin can create privileged roles' } });
   }
 
   const role = await Role.findOne({ name });

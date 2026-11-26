@@ -140,10 +140,9 @@ const TODO = () => {
   const [reviewSavingId, setReviewSavingId] = useState('')
   const [error, setError] = useState('')
   const isTodoPage = pathname.includes('/apps/todo')
-  const canAssign = !isTodoPage && ['superadmin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
-  const canDelete = !isTodoPage && user?.role === 'superadmin'
-  const isAdminPanel = user?.role === 'superadmin'
-  const isTaskMonitor = user?.role === 'admin'
+  const canAssign = !isTodoPage && ['admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const canDelete = !isTodoPage && user?.role === 'admin'
+  const isAdminPanel = user?.role === 'admin'
   const isDirectorPanel = user?.role === 'director'
   const isManagerPanel = user?.role === 'manager'
   const isTeamLeadPanel = user?.role === 'team-lead'
@@ -154,8 +153,8 @@ const TODO = () => {
   const isAssignedToMePage = pathname.includes('/tasks/assigned-to-me')
   const isCreatePage = pathname.includes('/tasks/create')
   const itemName = isTodoPage ? 'Todo' : 'Task'
-  const pageTitle = isTodoPage ? 'My Todos' : isCreatePage ? 'Create Task' : isApprovalRequiredPage ? 'Approval Required' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : isCreatedByMePage ? 'Tasks Created by Me' : isAssignedToMePage ? 'Tasks Assigned to Me' : isTaskMonitor ? 'Task Monitor' : isAdminPanel ? 'Admin Task Panel' : isDirectorPanel ? 'Director Task Panel' : isManagerPanel ? 'Manager Panel' : isTeamLeadPanel ? 'Team Lead Panel' : 'My Tasks'
-  const panelDescription = isApprovalRequiredPage ? 'Submitted tasks waiting for your approval or decline decision.' : isCreatedByMePage ? 'Tasks you created, including work assigned across the reporting ladder.' : isAssignedToMePage ? 'Tasks currently assigned to you.' : isTaskMonitor ? 'Read-only monitoring of company task progress.' : isAdminPanel ? 'All tasks across managers, team leads, and team members' : isDirectorPanel ? 'All tasks across your reporting hierarchy and department teams' : isManagerPanel ? 'Your work and tasks across all of your team leads and members' : isTeamLeadPanel ? 'Your work and tasks assigned to your team members' : 'Tasks assigned to you'
+  const pageTitle = isTodoPage ? 'My Todos' : isCreatePage ? 'Create Task' : isApprovalRequiredPage ? 'Approval Required' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : isCreatedByMePage ? 'Tasks Created by Me' : isAssignedToMePage ? 'Tasks Assigned to Me' : isAdminPanel ? 'Admin Task Panel' : isDirectorPanel ? 'Director Task Panel' : isManagerPanel ? 'Manager Panel' : isTeamLeadPanel ? 'Team Lead Panel' : 'My Tasks'
+  const panelDescription = isApprovalRequiredPage ? 'Submitted tasks waiting for your approval or decline decision.' : isCreatedByMePage ? 'Tasks you created, including work assigned across the reporting ladder.' : isAssignedToMePage ? 'Tasks currently assigned to you.' : isAdminPanel ? 'All tasks across managers, team leads, and team members' : isDirectorPanel ? 'All tasks across your reporting hierarchy and department teams' : isManagerPanel ? 'Your work and tasks across all of your team leads and members' : isTeamLeadPanel ? 'Your work and tasks assigned to your team members' : 'Tasks assigned to you'
   const apiPath = isTodoPage ? '/todos' : '/tasks'
   const listQuery = new URLSearchParams()
   if (isCreatedByMePage) listQuery.set('createdBy', 'me')
@@ -177,10 +176,10 @@ const TODO = () => {
   const groups = useMemo(() => [...new Set(users.map((person) => person.role).filter(Boolean))].sort(), [users])
   const taskAssignees = useMemo(
     () => users.filter((person) => {
-      if (isAdminPanel) return person.role !== 'superadmin'
+      if (isAdminPanel) return person.role !== 'admin'
       if (isDirectorPanel) return person.role === 'manager'
       if (isManagerPanel) return person.role === 'team-lead'
-      return isTeamLeadPanel && !['superadmin', 'admin', 'director', 'manager', 'team-lead'].includes(person.role)
+      return isTeamLeadPanel && !['admin', 'director', 'manager', 'team-lead'].includes(person.role)
     }),
     [isAdminPanel, isDirectorPanel, isManagerPanel, isTeamLeadPanel, users],
   )
@@ -267,10 +266,10 @@ const TODO = () => {
     setFromDateFilter('')
     setToDateFilter('')
   }
-  const canEditTask = (todo: SalesTodo) => !isTaskMonitor && (isAdminPanel || [todo.createdBy, todo.accountableOwner]
+  const canEditTask = (todo: SalesTodo) => (isAdminPanel || [todo.createdBy, todo.accountableOwner]
     .some((person) => personId(person) === user?._id)
   )
-  const canReassignTask = (todo: SalesTodo) => !isTaskMonitor && (canEditTask(todo) || personId(todo.assignee) === user?._id)
+  const canReassignTask = (todo: SalesTodo) => canEditTask(todo) || personId(todo.assignee) === user?._id
   const panelStats = isAdminPanel || isDirectorPanel
     ? [
         { label: 'Managers', value: managers.filter((manager) => isDirectorPanel ? manager.manager === user?._id || manager.additionalDirectors?.includes(user?._id || '') : true).length, variant: 'primary' },

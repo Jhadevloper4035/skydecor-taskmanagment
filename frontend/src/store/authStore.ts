@@ -3,11 +3,12 @@ import type { AuthSessionType, UserType } from '@/types/auth'
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
-type SetupSuperadminPayload = {
+type SetupAdminPayload = {
   name: string
   email: string
   phone: string
   password: string
+  setupSecret: string
 }
 
 type AuthStore = {
@@ -18,7 +19,7 @@ type AuthStore = {
   setSession: (session: AuthSessionType) => void
   login: (identifier: string, password: string) => Promise<AuthSessionType>
   refresh: () => Promise<AuthSessionType>
-  setupSuperadmin: (payload: SetupSuperadminPayload) => Promise<AuthSessionType>
+  setupAdmin: (payload: SetupAdminPayload) => Promise<AuthSessionType>
   logout: () => Promise<void>
   clearSession: () => void
 }
@@ -84,14 +85,14 @@ export const useAuthStore = create<AuthStore>()(
           refreshPromise = undefined
         }
       },
-      setupSuperadmin: async (payload) => {
+      setupAdmin: async (payload) => {
         set({ loading: true, error: undefined }, false, 'auth/setup:start')
         try {
-          const response = await fetch(buildApiUrl('/users'), {
+          const response = await fetch(buildApiUrl('/auth/setup'), {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, role: 'superadmin' }),
+            body: JSON.stringify(payload),
           })
           const res = await response.json().catch(() => ({}))
           if (!response.ok) throw new Error(res.error?.message || 'Setup failed')

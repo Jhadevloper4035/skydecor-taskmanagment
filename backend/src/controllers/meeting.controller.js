@@ -3,7 +3,7 @@ import { User } from '../models/user.model.js';
 import { notifyUsers } from '../services/notification.service.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const ADMIN_ROLES = ['superadmin', 'admin'];
+const ADMIN_ROLES = ['admin'];
 const ACTIVE_STATUSES = ['SCHEDULED', 'RESCHEDULED'];
 
 function canManageAllMeetings(user) {
@@ -11,9 +11,9 @@ function canManageAllMeetings(user) {
 }
 
 function participantFilterFor(user) {
-  if (canManageAllMeetings(user)) return { status: 'active', role: { $ne: 'superadmin' } };
+  if (canManageAllMeetings(user)) return { status: 'active', role: { $ne: 'admin' } };
   if (user.role === 'manager') return { status: 'active', role: 'team-lead', manager: user._id };
-  if (user.role === 'team-lead') return { status: 'active', manager: user._id, role: { $nin: ['superadmin', 'admin', 'manager', 'team-lead'] } };
+  if (user.role === 'team-lead') return { status: 'active', manager: user._id, role: { $nin: ['admin', 'manager', 'team-lead'] } };
   return null;
 }
 
@@ -27,7 +27,7 @@ async function meetingQueryFor(user, extra = {}) {
   const reports = await User.find(participantFilterFor(user)).select('_id').limit(1000);
   const reportIds = reports.map((report) => report._id);
   const members = user.role === 'manager'
-    ? await User.find({ status: 'active', manager: { $in: reportIds }, role: { $nin: ['superadmin', 'admin', 'manager', 'team-lead'] } }).select('_id').limit(1000)
+    ? await User.find({ status: 'active', manager: { $in: reportIds }, role: { $nin: ['admin', 'manager', 'team-lead'] } }).select('_id').limit(1000)
     : [];
   const participantIds = [user._id, ...reportIds, ...members.map((member) => member._id)];
 

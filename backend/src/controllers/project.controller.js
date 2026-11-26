@@ -3,8 +3,8 @@ import { Milestone } from '../models/milestone.model.js';
 import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
 
-const ADMIN_ROLES = ['superadmin'];
-const STRUCTURE_ROLES = ['superadmin', 'admin', 'director', 'manager', 'team-lead'];
+const ADMIN_ROLES = ['admin'];
+const STRUCTURE_ROLES = ['admin', 'director', 'manager', 'team-lead'];
 
 function canManageStructure(user) {
   return ADMIN_ROLES.includes(user.role);

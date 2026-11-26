@@ -40,7 +40,7 @@ function res() {
 function directReportQuery(userId) {
   return {
     status: 'active',
-    role: { $nin: ['superadmin', 'admin'] },
+    role: { $nin: ['admin'] },
     $or: [
       { reportingTo: userId },
       { reportingTo: { $exists: false }, manager: userId },
@@ -60,19 +60,6 @@ afterEach(() => {
   Notification.insertMany = originalNotificationInsertMany;
   mongoose.connection.readyState = originalConnectionReadyState;
   AuditLog.create = auditCreate;
-});
-
-test('administrators can monitor tasks but cannot create or modify them', async () => {
-  const user = { _id: 'admin-1', role: 'admin' };
-  const createResponse = res();
-  const updateResponse = res();
-  const assigneesResponse = res();
-  await createTask({ user, body: { title: 'Blocked', assignee: 'sales-1' } }, createResponse);
-  await updateTask({ user, params: { id: 'task-1' }, body: { title: 'Blocked' } }, updateResponse);
-  await listTaskAssignees({ user }, assigneesResponse);
-  assert.equal(createResponse.statusCode, 403);
-  assert.equal(updateResponse.statusCode, 403);
-  assert.equal(assigneesResponse.statusCode, 403);
 });
 
 test('new tasks get random 6-digit ticket numbers', async () => {
@@ -117,7 +104,7 @@ test('superadmin can create rich task for active non-superadmin user', async () 
     const response = res();
     await createTask(
       {
-        user: { _id: adminId, role: 'superadmin' },
+        user: { _id: adminId, role: 'admin' },
         body: {
           title: 'Implement JWT refresh-token rotation',
           description: 'Replace each refresh token after use',
@@ -134,7 +121,7 @@ test('superadmin can create rich task for active non-superadmin user', async () 
     );
 
     assert.equal(response.statusCode, 201);
-    assert.deepEqual(userQuery, { _id: assigneeId, status: 'active', role: { $ne: 'superadmin' } });
+    assert.deepEqual(userQuery, { _id: assigneeId, status: 'active', role: { $ne: 'admin' } });
     assert.equal(saved.title, 'Implement JWT refresh-token rotation');
     assert.deepEqual(saved.labels, ['backend', 'authentication', 'security']);
     assert.equal(saved.attachments[0].originalName, 'spec.pdf');
@@ -167,7 +154,7 @@ test('task attachments require backend-issued upload token', async () => {
     const response = res();
     await createTask(
       {
-        user: { _id: adminId, role: 'superadmin' },
+        user: { _id: adminId, role: 'admin' },
         body: {
           title: 'Fake attachment',
           assignee: assigneeId,
@@ -189,7 +176,7 @@ test('task attachments require backend-issued upload token', async () => {
 test('new tasks cannot bypass review by starting as done', async () => {
   const response = res();
   await createTask(
-    { user: { _id: 'admin-1', role: 'superadmin' }, body: { title: 'Already complete', assignee: 'manager-1', status: 'Done' } },
+    { user: { _id: 'admin-1', role: 'admin' }, body: { title: 'Already complete', assignee: 'manager-1', status: 'Done' } },
     response,
   );
 
@@ -215,7 +202,7 @@ test('task project and milestone references are validated and stored', async () 
   try {
     const response = res();
     await createTask(
-      { user: { _id: adminId, role: 'superadmin' }, body: { title: 'Project task', assignee: assigneeId, project: projectId, milestone: milestoneId } },
+      { user: { _id: adminId, role: 'admin' }, body: { title: 'Project task', assignee: assigneeId, project: projectId, milestone: milestoneId } },
       response,
     );
     assert.equal(response.statusCode, 201);
@@ -245,9 +232,9 @@ test('assignees exclude superadmin profiles', async () => {
     };
   };
 
-  await listTaskAssignees({ user: { _id: 'admin-1', role: 'superadmin' } }, res());
+  await listTaskAssignees({ user: { _id: 'admin-1', role: 'admin' } }, res());
 
-  assert.deepEqual(query, { status: 'active', role: { $ne: 'superadmin' } });
+  assert.deepEqual(query, { status: 'active', role: { $ne: 'admin' } });
 });
 
 test('leadership assignee list is limited to direct configured reports', async () => {
@@ -379,7 +366,7 @@ test('superadmin assignee list includes every active non-superadmin user', async
   });
 
   const response = res();
-  await listTaskAssignees({ user: { _id: 'admin-1', role: 'superadmin' } }, response);
+  await listTaskAssignees({ user: { _id: 'admin-1', role: 'admin' } }, response);
 
   assert.deepEqual(response.body.data.map((user) => user._id), ['manager-1', 'lead-1', 'member-1', 'orphan-1']);
 });
@@ -394,7 +381,7 @@ test('superadmin can assign a task to any active non-superadmin user', async () 
   try {
     const response = res();
     await createTask(
-      { user: { _id: 'admin-1', role: 'superadmin' }, body: { title: 'Orphan task', assignee: 'orphan-1' } },
+      { user: { _id: 'admin-1', role: 'admin' }, body: { title: 'Orphan task', assignee: 'orphan-1' } },
       response,
     );
 
@@ -464,7 +451,7 @@ test('reassignment preserves the previous owner in task history', async () => {
 
   const response = res();
   await updateTask(
-    { user: { _id: 'admin-1', role: 'superadmin' }, params: { id: 'task-1' }, body: { assignee: 'manager-2', assignmentReason: 'Workload balancing' } },
+    { user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' }, body: { assignee: 'manager-2', assignmentReason: 'Workload balancing' } },
     response,
   );
 
@@ -782,7 +769,7 @@ test('deadline and priority cannot be changed after task creation', async () => 
 
   const response = res();
   await updateTask(
-    { user: { _id: 'admin-1', role: 'superadmin' }, params: { id: 'task-1' }, body: { priority: 'High', dueDate: '2026-11-21T14:00:00.000Z' } },
+    { user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' }, body: { priority: 'High', dueDate: '2026-11-21T14:00:00.000Z' } },
     response,
   );
 
@@ -1099,7 +1086,7 @@ test('monthly leaderboard ranks on-time completed work ahead of delayed work', a
   await listTaskLeaderboard({ query: { month: '2026-11', level: 'individual' }, user: { _id: 'viewer-1', role: 'sales' } }, response);
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(userQuery, { status: 'active', role: { $nin: ['superadmin', 'admin', 'director', 'manager', 'team-lead'] } });
+  assert.deepEqual(userQuery, { status: 'active', role: { $nin: ['admin', 'director', 'manager', 'team-lead'] } });
   assert.equal(response.body.meta.month, '2026-11');
   assert.equal(response.body.meta.level, 'individual');
   assert.deepEqual(response.body.data[0], {
@@ -1121,8 +1108,8 @@ test('monthly leaderboard accepts manager and team lead levels only', async () =
   };
   Task.find = () => ({ select() { return this; }, limit() { return { lean: async () => [] }; } });
 
-  await listTaskLeaderboard({ query: { month: '2026-11', level: 'manager' }, user: { _id: 'viewer-1', role: 'superadmin' } }, res());
-  await listTaskLeaderboard({ query: { month: '2026-11', level: 'team-lead' }, user: { _id: 'viewer-1', role: 'superadmin' } }, res());
+  await listTaskLeaderboard({ query: { month: '2026-11', level: 'manager' }, user: { _id: 'viewer-1', role: 'admin' } }, res());
+  await listTaskLeaderboard({ query: { month: '2026-11', level: 'team-lead' }, user: { _id: 'viewer-1', role: 'admin' } }, res());
 
   assert.deepEqual(filters, [
     { status: 'active', role: { $in: ['manager'] } },
@@ -1158,7 +1145,7 @@ test('superadmin update keeps trusted task attachments', async () => {
   const response = res();
   await updateTask(
     {
-      user: { _id: 'admin-1', role: 'superadmin' },
+      user: { _id: 'admin-1', role: 'admin' },
       params: { id: 'task-1' },
       body: { attachments: [attachment] },
     },
@@ -1178,7 +1165,7 @@ test('completed tasks cannot be edited', async () => {
 
   const response = res();
   await updateTask(
-    { user: { _id: 'admin-1', role: 'superadmin' }, params: { id: 'task-1' }, body: { priority: 'High' } },
+    { user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' }, body: { priority: 'High' } },
     response,
   );
 
@@ -1192,7 +1179,7 @@ test('administrator archives a task without deleting its activity history', asyn
   const response = res();
 
   await deleteTask(
-    { user: { _id: 'admin-1', role: 'superadmin' }, params: { id: 'task-1' }, body: { reason: 'Superseded work' } },
+    { user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' }, body: { reason: 'Superseded work' } },
     response,
   );
 
@@ -1272,7 +1259,7 @@ test('notes cannot be added while a submitted task awaits approval', async () =>
 
   const response = res();
   await addTaskNote(
-    { user: { _id: 'admin-1', role: 'superadmin' }, params: { id: 'task-1' }, body: { title: 'Blocked note', description: 'Should not be saved.' } },
+    { user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' }, body: { title: 'Blocked note', description: 'Should not be saved.' } },
     response,
   );
 
@@ -1360,7 +1347,7 @@ test('task status changes notify task participants, collaborators, viewers, and 
 
   const response = res();
   await updateTask(
-    { user: { _id: 'admin-1', role: 'superadmin', name: 'Admin' }, params: { id: task._id }, body: { status: 'In Progress' } },
+    { user: { _id: 'admin-1', role: 'admin', name: 'Admin' }, params: { id: task._id }, body: { status: 'In Progress' } },
     response,
   );
 

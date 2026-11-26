@@ -29,7 +29,7 @@ function res() {
 function directReportQuery(userId) {
   return {
     status: 'active',
-    role: { $nin: ['superadmin', 'admin'] },
+    role: { $nin: ['admin'] },
     $or: [
       { reportingTo: userId },
       { reportingTo: { $exists: false }, manager: userId },
@@ -87,7 +87,7 @@ test('user creation requires mobile number', async () => {
   assert.equal(response.body.error.message, 'Mobile number is required');
 });
 
-test('cannot promote a user into a second superadmin', async () => {
+test('cannot promote a user into a second admin', async () => {
   User.findById = async () => ({ _id: 'sales-1', role: 'sales' });
   User.exists = async () => ({ _id: 'superadmin-1' });
 
@@ -95,17 +95,17 @@ test('cannot promote a user into a second superadmin', async () => {
   await updateUser(
     {
       params: { id: 'sales-1' },
-      body: { role: 'superadmin' },
+      body: { role: 'admin' },
     },
     response,
   );
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.body.error.message, 'Only one superadmin is allowed');
+  assert.equal(response.body.error.message, 'Only one admin is allowed');
 });
 
-test('cannot demote the only superadmin', async () => {
-  User.findById = async () => ({ _id: 'superadmin-1', role: 'superadmin' });
+test('cannot demote the only admin', async () => {
+  User.findById = async () => ({ _id: 'superadmin-1', role: 'admin' });
   User.exists = async () => null;
 
   const response = res();
@@ -118,10 +118,10 @@ test('cannot demote the only superadmin', async () => {
   );
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.body.error.message, 'One superadmin is required');
+  assert.equal(response.body.error.message, 'One admin is required');
 });
 
-test('admin lists non-privileged users only', async () => {
+test('admin lists all users', async () => {
   let filter;
   User.find = (value) => {
     filter = value;
@@ -138,7 +138,7 @@ test('admin lists non-privileged users only', async () => {
   const response = res();
   await listUsers({ user: { role: 'admin' } }, response);
 
-  assert.deepEqual(filter, { role: { $nin: ['superadmin', 'admin'] } });
+  assert.deepEqual(filter, {});
   assert.deepEqual(response.body.data, []);
 });
 
@@ -159,7 +159,7 @@ test('admin hierarchy excludes inactive users', async () => {
   const response = res();
   await listHierarchyUsers({ user: { role: 'admin' } }, response);
 
-  assert.deepEqual(filter, { role: { $nin: ['superadmin', 'admin'] }, status: 'active' });
+  assert.deepEqual(filter, { role: { $nin: ['admin'] }, status: 'active' });
   assert.deepEqual(response.body.data, []);
 });
 
@@ -311,7 +311,7 @@ test('superadmin can add a second active director to a manager', async () => {
   const response = res();
   await updateUser(
     {
-      user: { _id: 'superadmin-1', role: 'superadmin' },
+      user: { _id: 'superadmin-1', role: 'admin' },
       params: { id: 'manager-1' },
       body: { additionalDirectors: ['director-2'] },
     },
@@ -461,7 +461,8 @@ test('manager cannot update a member outside their team', async () => {
   assert.equal(response.body.error.message, 'Select a team lead from your team');
 });
 
-test('admin cannot create privileged users', async () => {
+test('admin cannot create a second admin', async () => {
+  User.exists = async () => ({ _id: 'admin-1' });
   const response = res();
   await createUser(
     {
@@ -477,8 +478,15 @@ test('admin cannot create privileged users', async () => {
     response,
   );
 
-  assert.equal(response.statusCode, 403);
-  assert.equal(response.body.error.message, 'Admins can create non-privileged users only');
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error.message, 'Only one admin is allowed');
+});
+
+test('admin role restriction also applies to mixed-case input', async () => {
+  const response = res();
+  await createUser({ user: { role: 'admin' }, body: { name: 'New Admin', email: 'second@example.com', phone: '1234567890', password: 'strong-password', role: ' ADMIN ' } }, response);
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error.message, 'Only one admin is allowed');
 });
 
 test('admin can create a director account', async () => {
@@ -503,18 +511,19 @@ test('admin can create a director account', async () => {
   assert.equal(response.body.data.role, 'director');
 });
 
-test('admin cannot read another admin profile', async () => {
+test('admin can read an admin profile', async () => {
   User.findById = async () => ({ _id: 'admin-2', role: 'admin' });
 
   const response = res();
   await getUser({ user: { role: 'admin' }, params: { id: 'admin-2' } }, response);
 
-  assert.equal(response.statusCode, 403);
-  assert.equal(response.body.error.message, 'Admins can manage non-privileged users only');
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.data.role, 'admin');
 });
 
-test('admin cannot promote a sales user', async () => {
+test('admin cannot promote a second admin', async () => {
   User.findById = async () => ({ _id: 'sales-1', role: 'sales' });
+  User.exists = async () => ({ _id: 'admin-1' });
 
   const response = res();
   await updateUser(
@@ -526,8 +535,8 @@ test('admin cannot promote a sales user', async () => {
     response,
   );
 
-  assert.equal(response.statusCode, 403);
-  assert.equal(response.body.error.message, 'Admins can manage non-privileged users only');
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error.message, 'Only one admin is allowed');
 });
 
 test('updates user display name without changing assignment identity', async () => {
@@ -565,7 +574,7 @@ test('user updates ignore fields outside the editable profile allowlist', async 
     {
       user: { role: 'admin' },
       params: { id: 'sales-1' },
-      body: { name: 'Sales User', passwordHash: 'bad', permissions: ['superadmin'], tokenVersion: 999 },
+      body: { name: 'Sales User', passwordHash: 'bad', permissions: ['admin'], tokenVersion: 999 },
     },
     response,
   );

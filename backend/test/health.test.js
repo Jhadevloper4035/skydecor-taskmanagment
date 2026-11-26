@@ -59,6 +59,11 @@ test('health reports degraded before MongoDB connects', async () => {
   }
 });
 
+test('user creation requires authentication even with an empty database', async () => {
+  const response = await request('POST', '/api/users');
+  assert.equal(response.statusCode, 401);
+});
+
 test('production cors rejects wildcard credentials origin', () => {
   const originalOrigin = env.corsOrigin;
   const originalProduction = env.isProduction;

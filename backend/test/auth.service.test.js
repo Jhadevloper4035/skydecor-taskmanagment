@@ -65,18 +65,18 @@ test('password reset codes are six digits and only their keyed hash verifies', (
 });
 
 test('access token contains user id and role', () => {
-  const token = createAccessToken({ id: 'user-1', role: 'superadmin' });
+  const token = createAccessToken({ id: 'user-1', role: 'admin' });
   const claims = verifyAccessToken(token);
 
   assert.equal(claims.sub, 'user-1');
-  assert.equal(claims.role, 'superadmin');
+  assert.equal(claims.role, 'admin');
   assert.equal(claims.type, 'access');
   assert.ok(claims.jti);
   assert.ok(claims.exp > claims.iat);
 });
 
 test('access token verification rejects tampered tokens', () => {
-  const token = createAccessToken({ id: 'user-1', role: 'superadmin' });
+  const token = createAccessToken({ id: 'user-1', role: 'admin' });
   const [header, payload] = token.split('.');
 
   assert.equal(verifyAccessToken(`${header}.${payload}.bad-signature`), null);

@@ -1,13 +1,13 @@
 import { RateLimit } from '../models/rate-limit.model.js';
 
-function clientKey(req, scope) {
-  const identifier = String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
+function clientKey(req, scope, byIpOnly) {
+  const identifier = byIpOnly ? '' : String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
   return `${scope}:${req.ip}:${identifier}`;
 }
 
-export function rateLimit({ scope, limit, windowMs }) {
+export function rateLimit({ scope, limit, windowMs, byIpOnly = false }) {
   return async (req, res, next) => {
-    const key = clientKey(req, scope);
+    const key = clientKey(req, scope, byIpOnly);
     const now = new Date();
     const windowExpiresAt = new Date(Date.now() + windowMs);
     const hit = await RateLimit.findOneAndUpdate(

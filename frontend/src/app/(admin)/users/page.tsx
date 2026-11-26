@@ -11,14 +11,13 @@ import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Alert, Badge, Button, Card, CardBody, Col, Form, InputGroup, Modal, Row, Table } from 'react-bootstrap'
 import { Link, useSearchParams } from 'react-router-dom'
 
-const privilegedRoles = ['superadmin', 'admin']
+const privilegedRoles = ['admin']
 const nonReportingRoles = [...privilegedRoles, 'director']
 const statuses = ['active', 'inactive', 'invited', 'suspended'] as const
 type Department = { _id: string; name: string; code: string; manager?: string | Pick<UserType, '_id' | 'name'> }
 
 const roleBadge = (role: UserType['role']) => {
-  if (role === 'superadmin') return 'danger'
-  if (role === 'admin') return 'primary'
+  if (role === 'admin') return 'danger'
   return 'success'
 }
 
@@ -80,12 +79,12 @@ const UsersPage = () => {
   const [searchQuery, setSearchQuery] = useState('')
   const isManager = user?.role === 'manager'
   const isDirector = user?.role === 'director'
-  const isAdmin = user?.role === 'superadmin' || user?.role === 'admin'
-  const canManageUsers = user?.role === 'superadmin' || user?.role === 'admin' || isDirector || isManager
+  const isAdmin = user?.role === 'admin'
+  const canManageUsers = user?.role === 'admin' || isDirector || isManager
   const pageTitle = isDirector || isManager ? 'My Team' : 'All Users'
   const roleFilter = ['director', 'manager', 'team-lead'].includes(searchParams.get('role') || '') ? searchParams.get('role') || '' : ''
   const editableRoles = (item: UserType) =>
-    roles.map((role) => role.name).filter((role) => role === item.role || user?.role === 'superadmin' || (!privilegedRoles.includes(role) && (!isDirector || role !== 'director') && (!isManager || role !== 'manager')))
+    roles.map((role) => role.name).filter((role) => role === item.role || user?.role === 'admin' || (!privilegedRoles.includes(role) && (!isDirector || role !== 'director') && (!isManager || role !== 'manager')))
   const reportingRole = editForm.role === 'manager' ? 'director' : editForm.role === 'team-lead' ? 'manager' : 'team-lead'
   const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
   const reportingLabel = editForm.role === 'manager' ? 'Reporting Director' : editForm.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'

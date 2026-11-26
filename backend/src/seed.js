@@ -8,7 +8,6 @@ import { DEFAULT_USER_ROLES, User } from './models/user.model.js';
 import { hashPassword } from './services/password.service.js';
 
 const demoUsers = [
-  ['Nirali Shah', 'superadmin@skydecor.in', '+919900000000', 'superadmin', ['Superadmin']],
   ['Rohan Mehta', 'admin@skydecor.in', '+919900000001', 'admin', ['Admin']],
   ['Kavita Patel', 'director1@skydecor.in', '+919900000002', 'director', ['Director']],
   ['Arjun Desai', 'director2@skydecor.in', '+919900000003', 'director', ['Director']],

@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const DEFAULT_USER_ROLES = ['superadmin', 'admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit'];
+export const DEFAULT_USER_ROLES = ['admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit'];
 export const USER_ROLES = DEFAULT_USER_ROLES;
 export const USER_STATUSES = ['active', 'inactive', 'invited', 'suspended'];
 

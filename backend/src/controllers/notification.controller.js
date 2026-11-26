@@ -2,7 +2,7 @@ import { Notification } from '../models/notification.model.js';
 import { Task } from '../models/task.model.js';
 
 const UNREAD_STATUSES = ['sent', 'delivered'];
-const ADMIN_ROLES = ['superadmin', 'admin'];
+const ADMIN_ROLES = ['admin'];
 
 function senderFrom(user) {
   if (!user) return null;

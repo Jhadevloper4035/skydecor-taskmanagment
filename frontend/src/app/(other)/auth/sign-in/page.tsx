@@ -37,7 +37,7 @@ const SignIn = () => {
                   <Col xs={12} md={8}>
                     <LoginForm />
                     {/* <div className="text-center mt-3">
-                      <Link to="/auth/setup-superadmin">Setup first superadmin</Link>
+                      <Link to="/auth/setup-admin">Setup first admin</Link>
                     </div> */}
                   </Col>
                 </Row>

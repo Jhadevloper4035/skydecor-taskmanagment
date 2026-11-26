@@ -18,7 +18,7 @@ type PersonNodeData = {
 
 type PersonNode = Node<PersonNodeData, 'person'>
 
-const roleLabel = (role: string) => role === 'team-lead' ? 'Team Lead' : role === 'superadmin' ? 'Administrator' : role === 'admin' ? 'Admin' : role || 'Team Member'
+const roleLabel = (role: string) => role === 'team-lead' ? 'Team Lead' : role === 'admin' ? 'Admin' : role || 'Team Member'
 const reportingParents = (person: UserType): string[] => (person.reportingTo?.length
   ? person.reportingTo
   : [person.manager, ...(person.additionalDirectors || [])]).filter((id): id is string => Boolean(id))
@@ -124,8 +124,8 @@ const TeamHierarchyPage = () => {
   const error = useUserManagementStore((state) => state.error)
   const fetchHierarchyUsers = useUserManagementStore((state) => state.fetchHierarchyUsers)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
-  const isAdmin = ['superadmin', 'admin'].includes(user?.role || '')
-  const canViewHierarchy = ['superadmin', 'admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const isAdmin = ['admin'].includes(user?.role || '')
+  const canViewHierarchy = ['admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
 
   useEffect(() => {
     if (canViewHierarchy) fetchHierarchyUsers().catch(() => undefined)

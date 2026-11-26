@@ -134,13 +134,13 @@ const AuthSignIn = lazy(() => import('@/app/(other)/auth/sign-in/page'))
 const AuthSignIn2 = lazy(() => import('@/app/(other)/auth/sign-in-2/page'))
 const AuthSignUp = lazy(() => import('@/app/(other)/auth/sign-up/page'))
 const AuthSignUp2 = lazy(() => import('@/app/(other)/auth/sign-up-2/page'))
-const SetupSuperadmin = lazy(() => import('@/app/(other)/auth/setup-superadmin/page'))
+const SetupAdmin = lazy(() => import('@/app/(other)/auth/setup-superadmin/page'))
 const ResetPassword = lazy(() => import('@/app/(other)/auth/reset-pass/page'))
 const ResetPassword2 = lazy(() => import('@/app/(other)/auth/reset-pass-2/page'))
 const LockScreen = lazy(() => import('@/app/(other)/auth/lock-screen/page'))
 const LockScreen2 = lazy(() => import('@/app/(other)/auth/lock-screen-2/page'))
 
-const dashboardPath = (role?: string) => (role === 'superadmin' || role === 'admin' ? '/dashboard' : '/dashboard/sales')
+const dashboardPath = (role?: string) => (role === 'admin' ? '/dashboard' : '/dashboard/sales')
 
 const DashboardRedirect = () => {
   const role = useAuthStore((state) => state.user?.role)
@@ -155,9 +155,9 @@ export type RoutesProps = {
   exact?: boolean
 }
 
-const adminRoles: UserType['role'][] = ['superadmin', 'admin']
-const superadminRoles: UserType['role'][] = ['superadmin']
-const superadminOnly = (routes: RoutesProps[]) => routes.map((route) => ({ ...route, roles: route.roles ?? superadminRoles }))
+const adminRoles: UserType['role'][] = ['admin']
+const adminOnlyRoles: UserType['role'][] = ['admin']
+const adminOnly = (routes: RoutesProps[]) => routes.map((route) => ({ ...route, roles: route.roles ?? adminOnlyRoles }))
 
 const initialRoutes: RoutesProps[] = [
   {
@@ -177,19 +177,19 @@ const generalRoutes: RoutesProps[] = [
     path: '/dashboard',
     name: 'Admin Dashboard',
     element: <Analytics />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/dashboard/analytics',
     name: 'Legacy Admin Dashboard',
     element: <Navigate to="/dashboard" replace />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/dashboard/finance',
     name: 'Finance',
     element: <Navigate to="/dashboard" replace />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/dashboard/sales',
@@ -200,13 +200,13 @@ const generalRoutes: RoutesProps[] = [
     path: '/users',
     name: 'Users',
     element: <Users />,
-    roles: ['superadmin', 'admin', 'director', 'manager'],
+    roles: ['admin', 'director', 'manager'],
   },
   {
     path: '/users/create',
     name: 'Create User',
     element: <CreateUser />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     name: 'Change Password',
@@ -217,25 +217,25 @@ const generalRoutes: RoutesProps[] = [
     path: '/users/managers',
     name: 'All Managers',
     element: <Navigate to="/users?role=manager" replace />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/users/managers/:managerId',
     name: 'Manager Team',
     element: <ManagerTeam />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/users/team-leads',
     name: 'All Team Leads',
     element: <Navigate to="/users?role=team-lead" replace />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/users/hierarchy',
     name: 'Team Hierarchy',
     element: <TeamHierarchy />,
-    roles: ['superadmin', 'admin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     path: '/reports/teams',
@@ -247,49 +247,49 @@ const generalRoutes: RoutesProps[] = [
     path: '/projects',
     name: 'Project Configuration',
     element: <ProjectConfiguration />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/events-management',
     name: 'Events Management',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/hr-management',
     name: 'HR Management',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/seo-website',
     name: 'SEO Website',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/challan-management',
     name: 'Challan Management',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/sales-bill',
     name: 'Sales Bill',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/purchase-bill',
     name: 'Purchase Bill',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
   {
     path: '/upcoming/client-management',
     name: 'Client Management',
     element: <ComingSoon />,
-    roles: ['superadmin', 'admin'],
+    roles: ['admin'],
   },
 ]
 
@@ -364,7 +364,7 @@ const appsRoutes: RoutesProps[] = [
     name: 'Create Task',
     path: '/tasks/create',
     element: <CreateTask />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'All Tasks',
@@ -375,25 +375,25 @@ const appsRoutes: RoutesProps[] = [
     name: 'Tasks Created by Me',
     path: '/tasks/created-by-me',
     element: <Schedule />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'Tasks Assigned to Me',
     path: '/tasks/assigned-to-me',
     element: <Schedule />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'Pending Tasks',
     path: '/tasks/pending',
     element: <Schedule />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'Approval Required',
     path: '/tasks/approval-required',
     element: <Schedule />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'Monthly Leaderboard',
@@ -414,7 +414,7 @@ const appsRoutes: RoutesProps[] = [
     name: 'Update Task',
     path: '/tasks/:taskId/edit',
     element: <UpdateTask />,
-    roles: ['superadmin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'director', 'manager', 'team-lead'],
   },
   {
     name: 'Integration',
@@ -862,10 +862,11 @@ export const authRoutes: RoutesProps[] = [
     element: <AuthSignUp2 />,
   },
   {
-    name: 'Setup Superadmin',
-    path: '/auth/setup-superadmin',
-    element: <SetupSuperadmin />,
+    name: 'Setup Admin',
+    path: '/auth/setup-admin',
+    element: <SetupAdmin />,
   },
+  { name: 'Legacy Setup', path: '/auth/setup-superadmin', element: <Navigate to="/auth/setup-admin" replace /> },
   {
     name: 'Reset Password',
     path: '/auth/reset-pass',
@@ -912,11 +913,11 @@ export const appRoutes = [
   ...initialRoutes,
   ...generalRoutes,
   ...appsRoutes,
-  ...superadminOnly(customRoutes),
-  ...superadminOnly(baseUIRoutes),
-  ...superadminOnly(advancedUIRoutes),
-  ...superadminOnly(chartsNMapsRoutes),
-  ...superadminOnly(formsRoutes),
-  ...superadminOnly(tableRoutes),
-  ...superadminOnly(iconRoutes),
+  ...adminOnly(customRoutes),
+  ...adminOnly(baseUIRoutes),
+  ...adminOnly(advancedUIRoutes),
+  ...adminOnly(chartsNMapsRoutes),
+  ...adminOnly(formsRoutes),
+  ...adminOnly(tableRoutes),
+  ...adminOnly(iconRoutes),
 ]

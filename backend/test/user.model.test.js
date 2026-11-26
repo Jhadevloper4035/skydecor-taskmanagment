@@ -19,7 +19,7 @@ test('user defaults to sales role', () => {
 });
 
 test('user role accepts seeded and custom roles', async () => {
-  assert.deepEqual(USER_ROLES, ['superadmin', 'admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit']);
+  assert.deepEqual(USER_ROLES, ['admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit']);
   assert.deepEqual(USER_STATUSES, ['active', 'inactive', 'invited', 'suspended']);
   await new User({
     name: 'Asha',

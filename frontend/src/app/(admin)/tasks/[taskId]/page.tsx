@@ -226,14 +226,14 @@ const TaskDetail = () => {
     task
     && task.status !== 'Review'
     && task.status !== 'Done'
-    && (currentUser?.role === 'superadmin'
+    && (currentUser?.role === 'admin'
       || [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
         .some((person) => personId(person) === currentUser?._id)),
   )
   const canEditTask = Boolean(
     task
     && task.status !== 'Done'
-    && (currentUser?.role === 'superadmin'
+    && (currentUser?.role === 'admin'
       || [task.createdBy, task.accountableOwner].some((person) => personId(person) === currentUser?._id)),
   )
   const canSubmitForReview = Boolean(task && task.status !== 'Review' && task.status !== 'Done' && personId(task.assignee) === currentUser?._id)
