@@ -2,6 +2,10 @@ import { User } from '../models/user.model.js';
 import { descendantIds } from '../services/hierarchy.service.js';
 import { hashPassword } from '../services/password.service.js';
 import { queueWelcomeEmail } from '../services/notification.service.js';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { env } from '../config/env.js';
+import { Role } from '../models/role.model.js';
+import { recordAudit } from '../services/audit.service.js';
 
 const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
@@ -195,9 +199,81 @@ export async function createUser(req, res) {
     passwordHash: await hashPassword(req.body.password),
   });
 
-  void queueWelcomeEmail(user, userData.manager).catch(() => {});
+  if (!req.skipWelcomeEmail) void queueWelcomeEmail(user, userData.manager).catch(() => {});
 
   res.status(201).json({ data: user });
+}
+
+export async function bulkCreateUsers(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can create users' } });
+  const rows = req.body?.users;
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) {
+    return res.status(400).json({ error: { message: 'Provide between 1 and 100 users' } });
+  }
+  const results = [];
+  for (const [index, row] of rows.entries()) {
+    const fail = (message) => results.push({ row: index + 2, status: 'failed', message });
+    if (!row || typeof row !== 'object' || Array.isArray(row) || ['name', 'email', 'phone', 'role', 'managerEmail', 'designation', 'timezone'].some((key) => row[key] !== undefined && typeof row[key] !== 'string')) {
+      fail('Invalid row values');
+      continue;
+    }
+    const { name = '', email = '', phone = '', role = '', managerEmail = '', designation = '', timezone = 'UTC' } = row;
+    const normalizedRole = role.trim().toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!name.trim() || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254 || !phone.trim() || phone.length > 40 || designation.length > 120) {
+      fail('Enter a valid name, email, phone and designation');
+      continue;
+    }
+    if (normalizedRole === 'admin' || normalizedRole === 'superadmin' || !(await Role.exists({ name: normalizedRole }))) {
+      fail('Select an existing non-admin account type');
+      continue;
+    }
+    const manager = managerEmail.trim() ? await User.findOne({ email: managerEmail.trim().toLowerCase(), status: 'active' }).select('_id') : null;
+    if (managerEmail.trim() && !manager) {
+      fail('Reporting person not found or inactive');
+      continue;
+    }
+    const response = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; },
+    };
+    try {
+      await createUser({ user: req.user, skipWelcomeEmail: true, body: { name: name.trim(), email: normalizedEmail, phone: phone.trim(), role: normalizedRole, designation: designation.trim(), timezone: timezone.trim() || 'UTC', status: 'active', manager: manager?._id, password: randomBytes(32).toString('hex') } }, response);
+      if (response.statusCode !== 201) {
+        fail(response.body?.error?.message || 'Unable to create user');
+        continue;
+      }
+      results.push({ row: index + 2, status: 'created', message: 'Created' });
+      await recordAudit('user', response.body.data._id, 'bulk-created', req.user._id, 'Created through CSV import');
+    } catch (error) {
+      if (response.statusCode === 201) {
+        console.error('Bulk user creation audit failed', { userId: String(response.body.data._id) });
+        continue;
+      }
+      if (error.code === 11000) fail('An account with this email already exists');
+      else if (error.name === 'ValidationError') fail('Invalid user data, including timezone');
+      else { console.error('Bulk user creation failed', { row: index + 2, code: error.code }); fail('Unable to create user'); }
+    }
+  }
+  return res.json({ data: results });
+}
+
+export async function sendAccountEmails(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can send account emails' } });
+  if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
+  const batchId = randomUUID();
+  let queued = 0;
+  let failed = 0;
+  await recordAudit('user', req.user._id, 'bulk-account-email', req.user._id, 'Queued account emails for active users');
+  const users = User.find({ status: 'active' }).select('name email role manager').cursor();
+  for await (const user of users) {
+    try {
+      if (await queueWelcomeEmail(user, user.manager, undefined, { queueOnly: true, idempotencyKey: `bulk-welcome:${batchId}:${user._id}` })) queued++;
+      else failed++;
+    } catch { failed++; }
+  }
+  return res.json({ data: { queued, failed } });
 }
 
 export async function listUsers(req, res) {

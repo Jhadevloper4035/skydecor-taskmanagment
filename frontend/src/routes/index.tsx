@@ -8,6 +8,7 @@ const Analytics = lazy(() => import('@/app/(admin)/dashboard/analytics/page'))
 const Sales = lazy(() => import('@/app/(admin)/dashboard/sales/page'))
 const Users = lazy(() => import('@/app/(admin)/users/page'))
 const CreateUser = lazy(() => import('@/app/(admin)/users/create/page'))
+const BulkUsers = lazy(() => import('@/app/(admin)/users/bulk/page'))
 const ManagerTeam = lazy(() => import('@/app/(admin)/users/managers/[managerId]/page'))
 const TeamHierarchy = lazy(() => import('@/app/(admin)/users/hierarchy/page'))
 const CreateTask = lazy(() => import('@/app/(admin)/tasks/create/page'))
@@ -208,6 +209,7 @@ const generalRoutes: RoutesProps[] = [
     element: <CreateUser />,
     roles: ['admin'],
   },
+  { path: '/users/bulk', name: 'Bulk Users', element: <BulkUsers />, roles: ['admin'] },
   {
     name: 'Change Password',
     path: '/pages/change-password',

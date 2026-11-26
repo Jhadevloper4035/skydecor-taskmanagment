@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
   createUser,
+  bulkCreateUsers,
+  sendAccountEmails,
   getUser,
   listHierarchyUsers,
   listUsers,
@@ -11,11 +13,14 @@ import {
   authenticate,
   authorizeRoles,
 } from '../middleware/auth.middleware.js';
+import { rateLimit } from '../middleware/rate-limit.middleware.js';
 
 export const userRouter = Router();
 
 userRouter.get('/', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager', 'team-lead'), asyncHandler(listUsers));
 userRouter.get('/hierarchy', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager', 'team-lead'), asyncHandler(listHierarchyUsers));
 userRouter.post('/', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(createUser));
+userRouter.post('/bulk', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(rateLimit({ scope: 'bulk-users', limit: 10, windowMs: 60 * 60 * 1000 })), asyncHandler(bulkCreateUsers));
+userRouter.post('/account-emails', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(rateLimit({ scope: 'account-emails', limit: 3, windowMs: 60 * 60 * 1000 })), asyncHandler(sendAccountEmails));
 userRouter.get('/:id', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager'), asyncHandler(getUser));
 userRouter.patch('/:id', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager'), asyncHandler(updateUser));

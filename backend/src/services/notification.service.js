@@ -39,6 +39,7 @@ export function buildWelcomeEmail({ name, email, role, reportingPerson, password
     `Account type: ${roleLabel(role)}`,
     `Reporting person: ${reportingDetails}`,
     '',
+    `Sign in: ${env.webUrl}/auth/sign-in`,
     `Set or change your password securely: ${passwordSetupUrl}`,
     '',
     'Security notice: Your password is never sent by email. Use the secure link to request a verification code and choose a personal password. Do not share passwords or verification codes with anyone.',
@@ -150,7 +151,7 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
   }
 }
 
-export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTransporter()) {
+export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTransporter(), options = {}) {
   if (!mailer || !user?.email) return false;
 
   const reportingPerson = reportingPersonId
@@ -167,10 +168,10 @@ export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTr
       reportingPerson: reportingPerson ? { name: reportingPerson.name, email: reportingPerson.email, role: reportingPerson.role } : null,
       passwordSetupUrl: `${env.webUrl}/auth/reset-pass?email=${encodeURIComponent(user.email)}`,
     },
-    idempotencyKey: `user-welcome:${user._id}`,
+    idempotencyKey: options.idempotencyKey || `user-welcome:${user._id}`,
   });
 
-  if (delivery.status !== 'sent') void deliverEmail(delivery, user, mailer).catch(() => {});
+  if (!options.queueOnly && delivery.status !== 'sent') void deliverEmail(delivery, user, mailer).catch(() => {});
   return true;
 }
 

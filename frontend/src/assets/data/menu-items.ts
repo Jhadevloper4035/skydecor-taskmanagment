@@ -181,6 +181,13 @@ export const MENU_ITEMS: MenuItemType[] = [
         parentKey: 'user-management',
         roles: ['admin'],
       },
+      {
+        key: 'users-bulk',
+        label: 'Bulk Users',
+        url: '/users/bulk',
+        parentKey: 'user-management',
+        roles: ['admin'],
+      },
     ],
   },
   {
