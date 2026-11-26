@@ -35,7 +35,7 @@ Production uses MongoDB Atlas and S3. Do not add a local MongoDB service to Dock
 
 ## Seed Data
 
-For a fresh production database, visit `/auth/setup-admin` and enter the production `AUTH_SECRET` to create the first admin. Setup is rate-limited, is unavailable once any user exists, and records a permanent first-setup claim. Never send the secret over HTTP. If a server crash leaves setup unavailable before an account was created, an administrator must investigate the `setup_locks` collection before retrying.
+Visit `/auth/setup-admin` and enter the production `AUTH_SECRET` to create or recover the admin when no admin account exists. Other users do not block recovery. Setup is rate-limited and a database uniqueness constraint prevents concurrent creation of multiple admins. Existing `setup_locks` records are no longer used. Protect `AUTH_SECRET` carefully: anyone with it can create an admin if no admin exists. Never send the secret over HTTP.
 
 Existing installations with a legacy superadmin must migrate that account. The migration keeps an existing admin and deactivates the legacy account without deleting its history; if there is no admin, it promotes the existing active superadmin instead. It refuses to guess if there are multiple accounts. After taking a verified production database backup and deploying the new backend, find the backend container with `docker ps`, then run a dry run and inspect the result:
 

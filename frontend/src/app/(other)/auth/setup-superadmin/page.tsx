@@ -75,7 +75,7 @@ const SetupAdmin = () => {
             <div className="setup-admin-content p-4">
               <LogoBox containerClassName="mx-auto mb-4 text-center auth-logo" />
               <h1 className="fw-bold text-center fs-18">Create admin account</h1>
-              <p className="text-muted text-center mt-1 mb-4">Set up the first administrator for Skydecor Task Management.</p>
+              <p className="text-muted text-center mt-1 mb-4">Create an administrator when no admin account exists.</p>
 
               <Row className="justify-content-center"><Col xs={12} md={8}>
 
