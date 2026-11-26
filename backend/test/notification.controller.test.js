@@ -5,6 +5,7 @@ import { Notification } from '../src/models/notification.model.js';
 import { Task } from '../src/models/task.model.js';
 
 const originalNotificationFind = Notification.find;
+const originalNotificationCount = Notification.countDocuments;
 const originalNotificationUpdateMany = Notification.updateMany;
 const originalTaskFind = Task.find;
 
@@ -25,6 +26,7 @@ function res() {
 
 afterEach(() => {
   Notification.find = originalNotificationFind;
+  Notification.countDocuments = originalNotificationCount;
   Notification.updateMany = originalNotificationUpdateMany;
   Task.find = originalTaskFind;
 });
@@ -33,6 +35,10 @@ test('old task-note notifications infer sender from the task note author', async
   const noteTime = new Date('2026-07-31T18:15:45.000Z');
   let notificationQuery;
   let taskQuery;
+  Notification.countDocuments = async (query) => {
+    assert.deepEqual(query, { user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
+    return 25;
+  };
 
   Notification.find = (query) => {
     notificationQuery = query;
@@ -76,6 +82,7 @@ test('old task-note notifications infer sender from the task note author', async
   await listUnreadNotifications({ user: { _id: 'user-1' } }, response);
 
   assert.deepEqual(notificationQuery, { user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
+  assert.equal(response.body.unreadCount, 25);
   assert.deepEqual(taskQuery, { _id: { $in: ['task-1'] } });
   assert.equal(response.body.data[0].metadata.fromName, 'Rohan Mehta');
   assert.equal(response.body.data[0].metadata.fromRole, 'admin');

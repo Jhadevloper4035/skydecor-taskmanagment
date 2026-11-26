@@ -15,9 +15,10 @@ type Task = { _id: string; title?: string; assignee?: string | TaskUser; created
 type Meeting = { _id: string; title: string; organizer?: TaskUser; attendees?: TaskUser[]; startAt: string; durationMinutes: number; status: string; externalAttendee?: string }
 type Todo = { _id: string; title: string; status: 'Pending' | 'In-Progress' | 'Completed'; priority: 'Low' | 'Medium' | 'High'; dueDate?: string }
 type MonthlyReport = { person: TaskUser; members?: number; tasks: number; completedTasks: number; meetings: number }
+type CompletionSummary = { onTime: number; late: number }
 
 const activeMeeting = (meeting: Meeting) => ['SCHEDULED', 'RESCHEDULED'].includes(meeting.status)
-const personId = (person?: string | TaskUser) => (typeof person === 'object' ? person._id : person || '')
+const personId = (person?: string | TaskUser | null) => (person && typeof person === 'object' ? person._id : person || '')
 const personName = (person?: TaskUser) => person?.name || 'Unassigned'
 const dateKey = (value: string | Date, timezone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 const monthKey = (value: string | Date, timezone: string) => dateKey(value, timezone).slice(0, 7)
@@ -28,6 +29,8 @@ const ManagerDashboard = () => {
   const manager = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<UserType[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
+  const [assignedTasks, setAssignedTasks] = useState<Task[]>([])
+  const [myCompletion, setMyCompletion] = useState<CompletionSummary>({ onTime: 0, late: 0 })
   const [personalMeetings, setPersonalMeetings] = useState<Meeting[]>([])
   const [todos, setTodos] = useState<Todo[]>([])
   const [loading, setLoading] = useState(false)
@@ -48,6 +51,8 @@ const ManagerDashboard = () => {
       ? Promise.all([
         apiFetch<{ data: UserType[] }>('/users', { token }),
         apiFetch<{ data: Task[] }>('/tasks', { token }),
+        apiFetch<{ data: Task[] }>('/tasks?assignedTo=me&priority=Critical', { token }),
+        apiFetch<{ data: CompletionSummary }>('/tasks/my-completion-summary', { token }),
         apiFetch<{ data: Meeting[] }>('/meetings', { token }),
         apiFetch<{ data: Todo[] }>('/todos', { token }),
       ])
@@ -71,9 +76,11 @@ const ManagerDashboard = () => {
           return
         }
         if (manager?.role === 'manager') {
-          const [userResponse, taskResponse, meetingResponse, todoResponse] = responses as [{ data: UserType[] }, { data: Task[] }, { data: Meeting[] }, { data: Todo[] }]
+          const [userResponse, taskResponse, assignedResponse, completionResponse, meetingResponse, todoResponse] = responses as [{ data: UserType[] }, { data: Task[] }, { data: Task[] }, { data: CompletionSummary }, { data: Meeting[] }, { data: Todo[] }]
           setUsers(userResponse.data)
           setTasks(taskResponse.data)
+          setAssignedTasks(assignedResponse.data)
+          setMyCompletion(completionResponse.data)
           setPersonalMeetings(meetingResponse.data)
           setTodos(todoResponse.data)
           return
@@ -189,7 +196,7 @@ const ManagerDashboard = () => {
     [directorOpenTasks, timezone, today],
   )
   const directorPendingDecisions = useMemo(
-    () => directorOpenTasks.filter((task) => typeof task.assignee === 'object' && task.assignee.role === 'manager' && ['Critical', 'High'].includes(task.priority)),
+    () => directorOpenTasks.filter((task) => task.assignee && typeof task.assignee === 'object' && task.assignee.role === 'manager' && ['Critical', 'High'].includes(task.priority)),
     [directorOpenTasks],
   )
   const directorAllTasks = useMemo(
@@ -222,19 +229,32 @@ const ManagerDashboard = () => {
   )
 
   if (manager?.role === 'director') {
+    const completedThisMonth = tasks.filter((task) => {
+      if (task.status !== 'Done' || !task.dueDate || !task.completedAt) return false
+      const dueAt = Date.parse(task.dueDate)
+      const completedAt = Date.parse(task.completedAt)
+      return Number.isFinite(dueAt) && Number.isFinite(completedAt) && monthKey(new Date(completedAt), timezone) === departmentReportMonth
+    })
+    const reportingManagers = users.filter((user) => user.role === 'manager' && (
+      user.reportingTo !== undefined
+        ? user.reportingTo?.includes(manager._id)
+        : user.manager === manager._id || user.additionalDirectors?.includes(manager._id)
+    ))
+    const managerCompletion = reportingManagers.map((person) => {
+      const assigned = completedThisMonth.filter((task) => personId(task.assignee) === person._id)
+      const onTime = assigned.filter((task) => Date.parse(task.completedAt!) <= Date.parse(task.dueDate!)).length
+      return { person, onTime, late: assigned.length - onTime }
+    })
     const monthlyTaskCount = directorDepartments.reduce((total, department) => total + department.tasks, 0)
     const completed = directorDepartments.reduce((total, department) => total + department.completed, 0)
     const pending = directorDepartments.reduce((total, department) => total + department.pending, 0)
     const ongoing = directorDepartments.reduce((total, department) => total + department.ongoing, 0)
     const delayed = directorDepartments.reduce((total, department) => total + department.delayed, 0)
     const progress = monthlyTaskCount ? Math.round((completed / monthlyTaskCount) * 100) : 0
-    const completionPerformance = tasks.reduce(
+    const completionPerformance = completedThisMonth.reduce(
       (counts, task) => {
-        if (task.status !== 'Done' || !task.dueDate || !task.completedAt || monthKey(task.completedAt, timezone) !== departmentReportMonth) return counts
-
-        const dueAt = Date.parse(task.dueDate)
-        const completedAt = Date.parse(task.completedAt)
-        if (!Number.isFinite(dueAt) || !Number.isFinite(completedAt)) return counts
+        const dueAt = Date.parse(task.dueDate!)
+        const completedAt = Date.parse(task.completedAt!)
 
         if (completedAt <= dueAt) counts.onTime += 1
         else counts.delayed += 1
@@ -247,6 +267,15 @@ const ManagerDashboard = () => {
       colors: ['#22c55e', '#ef4444'],
       legend: { position: 'bottom' },
       dataLabels: { enabled: true, formatter: (value) => `${Math.round(Number(value))}%` },
+      tooltip: { y: { formatter: (value) => `${value} task${Number(value) === 1 ? '' : 's'}` } },
+    }
+    const managerChartOptions: ApexOptions = {
+      chart: { type: 'bar', toolbar: { show: false } },
+      plotOptions: { bar: { horizontal: true, borderRadius: 3 } },
+      colors: ['#22c55e', '#ef4444'],
+      xaxis: { categories: managerCompletion.map(({ person }) => person.name), title: { text: 'Completed tasks' }, labels: { formatter: (value) => String(Math.round(Number(value))) } },
+      legend: { position: 'bottom' },
+      dataLabels: { enabled: false },
       tooltip: { y: { formatter: (value) => `${value} task${Number(value) === 1 ? '' : 's'}` } },
     }
     const summary = [
@@ -263,23 +292,25 @@ const ManagerDashboard = () => {
       <>
         <PageBreadcrumb title="Director Dashboard" subName="Dashboard" />
         <PageMetaData title="Director Dashboard" />
-        <div className="text-muted mb-4">Company-wide progress, departmental performance, delayed work, escalations, milestones, and pending decisions.</div>
+        <div className="text-muted mb-4">Progress, delayed work, escalations and pending decisions across your reporting hierarchy.</div>
         {error && <Alert variant="danger">{error}</Alert>}
         {loading && !users.length ? <div className="text-center py-5"><Spinner className="spinner-border-sm me-2" tag="span" />Loading director dashboard...</div> : <>
           <Row className="g-3 mb-3">{summary.slice(0, 4).map((stat) => <Col key={stat.label} sm={6} xl={3}><Card className="h-100"><CardBody className="p-3"><div className="text-muted fs-13">{stat.label}</div><h2 className="mb-1 mt-1"><Badge bg={stat.variant} text={stat.variant === 'warning' ? 'dark' : undefined}>{stat.value}</Badge></h2><div className="text-muted fs-13">{stat.note}</div></CardBody></Card></Col>)}</Row>
           <Row className="g-3 mb-4">{summary.slice(4).map((stat) => <Col key={stat.label} sm={6} xl={4}><Card className="h-100"><CardBody className="p-3"><div className="text-muted fs-13">{stat.label}</div><h2 className="mb-1 mt-1"><Badge bg={stat.variant} text={stat.variant === 'warning' ? 'dark' : undefined}>{stat.value}</Badge></h2><div className="text-muted fs-13">{stat.note}</div></CardBody></Card></Col>)}</Row>
-          <Card className="mb-4">
-            <CardBody>
+          <div className="d-flex justify-content-end mb-3"><Form.Group controlId="director-report-month"><Form.Label className="small text-muted mb-1">Report month</Form.Label><Form.Control type="month" value={departmentReportMonth} onChange={(event) => setDepartmentReportMonth(event.target.value)} /></Form.Group></div>
+          <Row className="g-3 mb-4">
+            <Col xl={6}><Card className="h-100"><CardBody>
               <h4 className="card-title mb-1">Completed Task Performance</h4>
-              <div className="text-muted mb-3">Completed on or before deadline versus completed after deadline for the selected completion month.</div>
-              {completionPerformance.onTime + completionPerformance.delayed ? (
-                <ReactApexChart options={completionChartOptions} series={[completionPerformance.onTime, completionPerformance.delayed]} type="pie" height={300} />
-              ) : (
-                <Alert variant="info" className="mb-0">No completed tasks with both a deadline and completion time are available for this month.</Alert>
-              )}
-            </CardBody>
-          </Card>
-          <Card className="mb-4"><CardBody><div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3"><div><h4 className="card-title mb-1">Monthly Department Task Report</h4><div className="text-muted">Counts use the task creation month. Delayed tasks are unfinished and past their due date.</div></div><div className="d-flex align-items-end gap-2"><Form.Group><Form.Label className="small text-muted mb-1">Report month</Form.Label><Form.Control type="month" value={departmentReportMonth} onChange={(event) => setDepartmentReportMonth(event.target.value)} /></Form.Group><Link to="/users/hierarchy" className="btn btn-sm btn-outline-primary">View hierarchy</Link></div></div>{!directorDepartments.length ? <Alert variant="info" className="mb-0">No managers report to you yet.</Alert> : <div className="table-responsive"><Table hover className="align-middle mb-0"><thead><tr><th>Department manager</th><th>Tasks</th><th>Completed</th><th>Pending</th><th>Ongoing</th><th>Delayed</th><th>Completion</th></tr></thead><tbody>{directorDepartments.map((item) => <tr key={item.department._id}><td><div className="fw-semibold">{item.department.name}</div><div className="text-muted fs-13">{item.department.email}</div></td><td>{item.tasks}</td><td><Badge bg={item.completed ? 'success' : 'light'} text={item.completed ? undefined : 'dark'}>{item.completed}</Badge></td><td><Badge bg={item.pending ? 'warning' : 'light'} text={item.pending ? 'dark' : 'dark'}>{item.pending}</Badge></td><td><Badge bg={item.ongoing ? 'primary' : 'light'} text={item.ongoing ? undefined : 'dark'}>{item.ongoing}</Badge></td><td><Badge bg={item.delayed ? 'danger' : 'success'}>{item.delayed}</Badge></td><td><Badge bg={item.progress === 100 ? 'success' : 'primary'}>{item.progress}%</Badge></td></tr>)}</tbody></Table></div>}</CardBody></Card>
+              <div className="text-muted mb-3">On-time versus late completions across your hierarchy for the selected completion month.</div>
+              {completionPerformance.onTime + completionPerformance.delayed ? <ReactApexChart options={completionChartOptions} series={[completionPerformance.onTime, completionPerformance.delayed]} type="pie" height={300} /> : <Alert variant="info" className="mb-0">No completed tasks with both a deadline and completion time are available for this month.</Alert>}
+            </CardBody></Card></Col>
+            <Col xl={6}><Card className="h-100"><CardBody>
+              <h4 className="card-title mb-1">Reporting Managers’ Task Completion</h4>
+              <div className="text-muted mb-3">Tasks assigned directly to each reporting manager and completed in the selected month. Tasks without a deadline or completion time are excluded.</div>
+              {!managerCompletion.length ? <Alert variant="info" className="mb-0">No managers report to you yet.</Alert> : !managerCompletion.some((item) => item.onTime + item.late) ? <Alert variant="info" className="mb-0">No reporting managers completed tasks with a deadline this month.</Alert> : <div style={{ maxHeight: 460, overflowY: 'auto' }}><ReactApexChart options={managerChartOptions} series={[{ name: 'Completed on time', data: managerCompletion.map((item) => item.onTime) }, { name: 'Completed late', data: managerCompletion.map((item) => item.late) }]} type="bar" height={Math.max(300, managerCompletion.length * 65)} /></div>}
+            </CardBody></Card></Col>
+          </Row>
+          <Card className="mb-4"><CardBody><div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3"><div><h4 className="card-title mb-1">Monthly Department Task Report</h4><div className="text-muted">Counts use the task creation month. Delayed tasks are unfinished and past their due date.</div></div><Link to="/users/hierarchy" className="btn btn-sm btn-outline-primary">View hierarchy</Link></div>{!directorDepartments.length ? <Alert variant="info" className="mb-0">No managers report to you yet.</Alert> : <div className="table-responsive"><Table hover className="align-middle mb-0"><thead><tr><th>Department manager</th><th>Tasks</th><th>Completed</th><th>Pending</th><th>Ongoing</th><th>Delayed</th><th>Completion</th></tr></thead><tbody>{directorDepartments.map((item) => <tr key={item.department._id}><td><div className="fw-semibold">{item.department.name}</div><div className="text-muted fs-13">{item.department.email}</div></td><td>{item.tasks}</td><td><Badge bg={item.completed ? 'success' : 'light'} text={item.completed ? undefined : 'dark'}>{item.completed}</Badge></td><td><Badge bg={item.pending ? 'warning' : 'light'} text={item.pending ? 'dark' : 'dark'}>{item.pending}</Badge></td><td><Badge bg={item.ongoing ? 'primary' : 'light'} text={item.ongoing ? undefined : 'dark'}>{item.ongoing}</Badge></td><td><Badge bg={item.delayed ? 'danger' : 'success'}>{item.delayed}</Badge></td><td><Badge bg={item.progress === 100 ? 'success' : 'primary'}>{item.progress}%</Badge></td></tr>)}</tbody></Table></div>}</CardBody></Card>
           <Card className="mb-4">
             <CardBody>
               <div className="d-flex justify-content-between align-items-center mb-3">
@@ -340,6 +371,16 @@ const ManagerDashboard = () => {
     { label: 'Overdue Tasks', value: teamReport.reduce((total, item) => total + item.overdue, 0), variant: 'danger' },
     { label: 'My Meetings', value: upcomingMeetings.length, variant: 'success' },
   ]
+  const myCriticalTasks = assignedTasks
+    .filter((task) => task.priority === 'Critical' && personId(task.assignee) === manager?._id)
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+  const myCompletionOptions: ApexOptions = {
+    labels: ['Completed on time', 'Completed late'],
+    colors: ['#22c55e', '#ef4444'],
+    legend: { position: 'bottom' },
+    dataLabels: { enabled: true, formatter: (value) => `${Math.round(Number(value))}%` },
+    tooltip: { y: { formatter: (value) => `${value} task${Number(value) === 1 ? '' : 's'}` } },
+  }
 
   return (
     <>
@@ -349,6 +390,38 @@ const ManagerDashboard = () => {
       {error && <Alert variant="danger">{error}</Alert>}
       {loading && !users.length ? <div className="text-center py-5"><Spinner className="spinner-border-sm me-2" tag="span" />Loading manager dashboard...</div> : <>
         <Row className="g-3 mb-4">{stats.map((stat) => <Col key={stat.label} sm={6} xl><Card className="h-100"><CardBody className="p-3"><div className="text-muted fs-13">{stat.label}</div><h2 className="mb-0 mt-1"><Badge bg={stat.variant}>{stat.value}</Badge></h2></CardBody></Card></Col>)}</Row>
+        <Card className="mb-4">
+          <CardBody>
+            <h4 className="card-title mb-1">My Completed Task Performance</h4>
+            <div className="text-muted mb-3">Your completed tasks assigned to you, on or before the deadline versus late. Tasks without a deadline or completion time are excluded.</div>
+            {myCompletion.onTime + myCompletion.late ? <ReactApexChart options={myCompletionOptions} series={[myCompletion.onTime, myCompletion.late]} type="pie" height={300} /> : <Alert variant="info" className="mb-0">No completed tasks with a deadline and completion time are available yet.</Alert>}
+          </CardBody>
+        </Card>
+        <Card className="mb-4">
+          <CardBody>
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div><h4 className="card-title mb-1">My Critical Tasks</h4><div className="text-muted">Critical-priority tasks assigned directly to you.</div></div>
+              <Link to="/tasks/assigned-to-me" className="btn btn-sm btn-outline-primary">View my tasks</Link>
+            </div>
+            {!myCriticalTasks.length ? <Alert variant="info" className="mb-0">No critical-priority tasks are assigned to you.</Alert> : (
+              <div className="table-responsive">
+                <Table hover className="align-middle mb-0" style={{ minWidth: 860 }}>
+                  <thead><tr><th>Task</th><th>Created by</th><th>Assignee</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead>
+                  <tbody>{myCriticalTasks.map((task) => (
+                    <tr key={task._id}>
+                      <td><Link to={`/tasks/${task._id}`} className="fw-semibold">{task.title || task._id}</Link></td>
+                      <td>{personName(typeof task.createdBy === 'object' ? task.createdBy : undefined)}</td>
+                      <td>{typeof task.assignee === 'object' && task.assignee ? personName(task.assignee) : manager?.name || 'Unassigned'}</td>
+                      <td><Badge bg={task.status === 'Done' ? 'success' : task.status === 'Blocked' ? 'danger' : 'primary'}>{task.status}</Badge></td>
+                      <td><Badge bg="danger">{task.priority}</Badge></td>
+                      <td>{task.dueDate ? dateTime(task.dueDate, timezone) : 'No date'}</td>
+                    </tr>
+                  ))}</tbody>
+                </Table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
         <Row className="g-3 mb-4"><Col>{todoList(myTodos, 'No open todos assigned to you.')}</Col></Row>
         <Row className="g-3 mb-4"><Col>{meetingTable('My Meetings', upcomingMeetings, 'No active meetings scheduled.', '/meetings')}</Col></Row>
         {monthlyReportTable('Team Lead Activity', 'Tasks and meetings for every team lead and their members.', 'Team lead')}

@@ -9,6 +9,7 @@ import Spinner from '@/components/Spinner'
 import { apiFetch } from '@/helpers/api'
 import { dispatchNotificationsRead, subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 
 type AppNotification = {
   _id: string
@@ -28,6 +29,7 @@ type AppNotification = {
 
 const NotificationsPage = () => {
   const token = useAuthStore((state) => state.token)
+  const unreadCount = useNotificationStore((state) => state.unreadCount)
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [loading, setLoading] = useState(false)
   const [markingRead, setMarkingRead] = useState(false)
@@ -61,7 +63,7 @@ const NotificationsPage = () => {
   }), [])
 
   const markNotificationsRead = useCallback(async (ids: string[], all = false) => {
-    if (!token || !ids.length) return
+    if (!token || (!all && !ids.length)) return
     setError('')
     setMarkingRead(true)
     try {
@@ -82,8 +84,6 @@ const NotificationsPage = () => {
       setMarkingRead(false)
     }
   }, [token])
-
-  const unreadCount = notifications.filter((item) => item.status !== 'read').length
 
   return (
     <>

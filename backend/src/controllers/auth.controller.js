@@ -79,7 +79,7 @@ export async function login(req, res) {
   const loginFilters = [{ email: normalizedIdentifier }, { phone: identifier }];
   if (normalizedPhone !== identifier) loginFilters.push({ phone: normalizedPhone });
 
-  const user = await User.findOne({ $or: loginFilters }).select('+passwordHash');
+  const user = await User.findOne({ $or: loginFilters }).select('+passwordHash +sessionVersion');
 
   if (!user || user.status !== 'active' || user.role === 'superadmin' || !(await verifyPassword(password, user.passwordHash))) {
     logAuth('auth.login.failed', req, { identifier: normalizedIdentifier });

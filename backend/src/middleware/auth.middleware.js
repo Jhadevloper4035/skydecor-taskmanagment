@@ -16,9 +16,9 @@ export async function authenticate(req, res, next) {
     return next(authError(401, 'Authentication required'));
   }
 
-  const user = await User.findById(claims.sub);
+  const user = await User.findById(claims.sub).select('+sessionVersion');
 
-  if (!user || user.status !== 'active' || user.role === 'superadmin' || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
+  if (!user || user.status !== 'active' || user.role === 'superadmin' || (claims.sessionVersion || null) !== (user.sessionVersion || null) || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
     return next(authError(401, 'Authentication required'));
   }
 

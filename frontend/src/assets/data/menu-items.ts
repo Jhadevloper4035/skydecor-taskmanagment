@@ -14,11 +14,25 @@ export const MENU_ITEMS: MenuItemType[] = [
     roles: ['admin'],
   },
   {
+    key: 'dashboard-director',
+    icon: 'iconamoon:home-duotone',
+    label: 'Dashboard',
+    url: '/dashboard/director',
+    roles: ['director'],
+  },
+  {
+    key: 'dashboard-manager',
+    icon: 'iconamoon:home-duotone',
+    label: 'Dashboard',
+    url: '/dashboard/manager',
+    roles: ['manager'],
+  },
+  {
     key: 'dashboard-sales',
     icon: 'iconamoon:home-duotone',
     label: 'Dashboard',
     url: '/dashboard/sales',
-    excludeRoles: ['admin'],
+    excludeRoles: ['admin', 'director', 'manager'],
   },
 
   {
@@ -52,12 +66,22 @@ export const MENU_ITEMS: MenuItemType[] = [
     label: 'My Todos',
     url: '/apps/todo',
   },
-
   {
     key: 'my-meetings',
     icon: 'iconamoon:calendar-1-thin',
     label: 'My Meetings',
     url: '/meetings',
+  },
+  {
+    key: 'project-management',
+    icon: 'bx:folder',
+    label: 'Project Management',
+    children: [
+      { key: 'project-departments', label: 'Departments', url: '/departments', parentKey: 'project-management', roles: ['admin'] },
+      { key: 'create-project', label: 'Create Project', url: '/projects/create', parentKey: 'project-management', excludeRoles: ['admin'] },
+      { key: 'create-milestone', label: 'Add Milestone', url: '/projects/milestones/create', parentKey: 'project-management' },
+      { key: 'project-tracking', label: 'Track Projects', url: '/projects', parentKey: 'project-management' },
+    ],
   },
   {
     key: 'task-management',
@@ -71,13 +95,6 @@ export const MENU_ITEMS: MenuItemType[] = [
         url: '/tasks/create',
         parentKey: 'task-management',
         roles: ['admin', 'director', 'manager', 'team-lead'],
-      },
-      {
-        key: 'project-configuration',
-        label: 'Projects & Milestones',
-        url: '/projects',
-        parentKey: 'task-management',
-        roles: ['admin'],
       },
       {
         key: 'tasks-all',

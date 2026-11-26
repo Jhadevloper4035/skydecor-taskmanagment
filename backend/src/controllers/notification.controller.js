@@ -55,16 +55,17 @@ async function withSenderMetadata(notifications) {
 }
 
 export async function listUnreadNotifications(req, res) {
-  const notifications = await Notification.find({
+  const filter = {
     user: req.user._id,
     channel: 'in-app',
     status: { $in: UNREAD_STATUSES },
-  })
-    .sort({ createdAt: 1 })
+  };
+  const [notifications, unreadCount] = await Promise.all([Notification.find(filter)
+    .sort({ createdAt: -1 })
     .limit(20)
-    .lean();
+    .lean(), Notification.countDocuments(filter)]);
 
-  return res.json({ data: await withSenderMetadata(notifications) });
+  return res.json({ data: await withSenderMetadata(notifications), unreadCount });
 }
 
 export async function listNotificationHistory(req, res) {

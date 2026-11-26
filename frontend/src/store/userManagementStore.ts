@@ -38,7 +38,7 @@ type UserManagementStore = {
   fetchUsers: () => Promise<UserType[]>
   fetchHierarchyUsers: () => Promise<UserType[]>
   createUser: (payload: CreateUserPayload) => Promise<UserType>
-  updateUser: (id: string, patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null }) => Promise<UserType>
+  updateUser: (id: string, patch: Omit<Partial<UserType>, 'manager'> & { manager?: string | null }) => Promise<UserType>
 }
 
 const authedFetch = <T>(path: string, options: RequestInit = {}) => {

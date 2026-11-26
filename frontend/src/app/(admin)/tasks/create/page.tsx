@@ -6,10 +6,10 @@ import TaskCreateCard from '@/components/TaskCreateCard'
 
 const CreateTask = () => (
   <>
-    <PageBreadcrumb subName="Task Management" title="Create Task" />
     <PageMetaData title="Create Task" />
     <Row className="justify-content-center">
       <Col xl={11} xxl={10}>
+        <PageBreadcrumb subName="Task Management" title="Create Task" />
         <TaskCreateCard />
       </Col>
     </Row>

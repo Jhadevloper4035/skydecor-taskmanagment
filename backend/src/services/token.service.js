@@ -26,6 +26,7 @@ export function createAccessToken(user, { jti = randomUUID(), expiresInSeconds =
     role: user.role,
     type: 'access',
     jti,
+    sessionVersion: user.sessionVersion || null,
     iat: now,
     exp: now + expiresInSeconds,
   });

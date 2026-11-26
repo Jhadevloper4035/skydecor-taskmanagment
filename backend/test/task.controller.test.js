@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import { addTaskNote, createTask, delegateTask, deleteTask, getTask, listReviewQueue, listTaskAssignees, listTaskLeaderboard, listTasks, rejectTask, submitTaskForReview, taskNoteRecipientIds, updateTask } from '../src/controllers/task.controller.js';
+import { addTaskNote, createTask, delegateTask, deleteTask, getMyCompletionSummary, getProjectTaskSummary, getTask, listReviewQueue, listTaskAssignees, listTaskParticipants, listTaskLeaderboard, listTasks, rejectTask, submitTaskForReview, taskNoteRecipientIds, updateTask } from '../src/controllers/task.controller.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { Milestone } from '../src/models/milestone.model.js';
 import { Notification } from '../src/models/notification.model.js';
@@ -11,11 +11,15 @@ import { User } from '../src/models/user.model.js';
 import { createAttachmentToken } from '../src/services/upload.service.js';
 
 const originalTaskFind = Task.find;
+const originalCountDocuments = Task.countDocuments;
+const originalDistinct = Task.distinct;
+const originalTaskAggregate = Task.aggregate;
 const originalTaskFindOne = Task.findOne;
 const originalTaskExists = Task.exists;
 const originalUserFind = User.find;
 const originalUserFindOne = User.findOne;
 const originalMilestoneFindOne = Milestone.findOne;
+const originalMilestoneDistinct = Milestone.distinct;
 const originalProjectFindOne = Project.findOne;
 const originalNotificationInsertMany = Notification.insertMany;
 const originalConnectionReadyState = mongoose.connection.readyState;
@@ -49,13 +53,110 @@ function directReportQuery(userId) {
   };
 }
 
+test('task list rejects invalid priority filters', async () => {
+  const response = res();
+  await listTasks({ user: { _id: 'manager-1', role: 'manager' }, query: { priority: 'invalid' } }, response);
+  assert.equal(response.statusCode, 400);
+});
+
+test('project task tracking enforces project and task visibility and paginates', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  const project = new mongoose.Types.ObjectId();
+  Project.findOne = async () => ({ _id: project, owner: actor, members: [] });
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  let filter;
+  let offset;
+  Task.find = (value) => {
+    filter = value;
+    return { populate() { return this; }, sort() { return this; }, skip(value) { offset = value; return this; }, limit() { return Promise.resolve([]); } };
+  };
+  Task.countDocuments = async (value) => { assert.deepEqual(value, filter); return 101; };
+  const response = res();
+  await listTasks({ user: { _id: actor, role: 'manager' }, query: { project: String(project), page: '2' } }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(filter.project, String(project));
+  assert.equal(filter.archivedAt, null);
+  assert.ok(filter.$or.some((scope) => scope.accountableOwner === actor));
+  assert.equal(offset, 100);
+  assert.deepEqual(response.body.meta, { page: 2, total: 101, limit: 100 });
+  Project.findOne = async () => ({ _id: project, owner: new mongoose.Types.ObjectId(), members: [] });
+  const denied = res();
+  await listTasks({ user: { _id: actor, role: 'manager' }, query: { project: String(project) } }, denied);
+  assert.equal(denied.statusCode, 404);
+});
+
+test('project summary applies task visibility to every count and assignee query', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  const project = new mongoose.Types.ObjectId();
+  Project.findOne = async () => ({ _id: project, owner: actor, members: [] });
+  User.find = (filter) => filter.$or
+    ? { select() { return this; }, limit: async () => [] }
+    : { select() { return this; }, sort: async () => [] };
+  const counts = [10, 4, 2, 3, 1];
+  const filters = [];
+  Task.countDocuments = async (filter) => { filters.push(filter); return counts[filters.length - 1]; };
+  Task.distinct = async (field, filter) => { assert.equal(field, 'assignee'); filters.push(filter); return []; };
+  const first = new mongoose.Types.ObjectId();
+  const second = new mongoose.Types.ObjectId();
+  const cancelled = new mongoose.Types.ObjectId();
+  Milestone.distinct = async () => [first, second, new mongoose.Types.ObjectId()];
+  Task.aggregate = async (pipeline) => {
+    assert.equal(String(pipeline[0].$match.project), String(project));
+    assert.ok(pipeline[0].$match.$or.some((scope) => String(scope.accountableOwner) === String(actor)));
+    return [{ _id: first, total: 2, completed: 1 }, { _id: second, total: 4, completed: 4 }, { _id: cancelled, total: 1, completed: 1 }];
+  };
+  const result = res();
+  await getProjectTaskSummary({ user: { _id: actor, role: 'manager' }, params: { projectId: String(project) } }, result);
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.body.data.open, 6);
+  assert.equal(result.body.data.overdue, 2);
+  assert.equal(result.body.data.completedOnTime, 3);
+  assert.equal(result.body.data.milestoneProgress.length, 2);
+  assert.equal(result.body.data.projectProgress, 50);
+  for (const filter of filters) {
+    assert.equal(String(filter.project), String(project));
+    assert.equal(filter.archivedAt, null);
+    assert.ok(filter.$or.some((scope) => scope.accountableOwner === actor));
+  }
+  Project.findOne = async () => null;
+  const denied = res();
+  await getProjectTaskSummary({ user: { _id: actor, role: 'manager' }, params: { projectId: String(project) } }, denied);
+  assert.equal(denied.statusCode, 404);
+});
+
+test('completion summary is restricted to the signed-in manager and compares deadlines', async () => {
+  const managerId = new mongoose.Types.ObjectId();
+  let pipeline;
+  Task.aggregate = async (query) => { pipeline = query; return [{ onTime: 2, late: 1 }]; };
+  const response = res();
+  await getMyCompletionSummary({ user: { _id: managerId, role: 'manager' } }, response);
+  assert.deepEqual(pipeline[0].$match, { assignee: managerId, status: 'Done', archivedAt: null, dueDate: { $type: 'date' }, completedAt: { $type: 'date' } });
+  assert.deepEqual(pipeline[1].$group.onTime.$sum.$cond[0], { $lte: ['$completedAt', '$dueDate'] });
+  assert.deepEqual(pipeline[1].$group.late.$sum.$cond[0], { $gt: ['$completedAt', '$dueDate'] });
+  assert.deepEqual(response.body.data, { onTime: 2, late: 1 });
+});
+
+test('completion summary denies other roles and handles no completed tasks', async () => {
+  const denied = res();
+  await getMyCompletionSummary({ user: { role: 'director' } }, denied);
+  assert.equal(denied.statusCode, 403);
+  Task.aggregate = async () => [];
+  const empty = res();
+  await getMyCompletionSummary({ user: { _id: new mongoose.Types.ObjectId(), role: 'manager' } }, empty);
+  assert.deepEqual(empty.body.data, { onTime: 0, late: 0 });
+});
+
 afterEach(() => {
   Task.find = originalTaskFind;
+  Task.countDocuments = originalCountDocuments;
+  Task.distinct = originalDistinct;
+  Task.aggregate = originalTaskAggregate;
   Task.findOne = originalTaskFindOne;
   Task.exists = originalTaskExists;
   User.find = originalUserFind;
   User.findOne = originalUserFindOne;
   Milestone.findOne = originalMilestoneFindOne;
+  Milestone.distinct = originalMilestoneDistinct;
   Project.findOne = originalProjectFindOne;
   Notification.insertMany = originalNotificationInsertMany;
   mongoose.connection.readyState = originalConnectionReadyState;
@@ -215,6 +316,28 @@ test('task project and milestone references are validated and stored', async () 
   }
 });
 
+test('project viewers cannot create project tasks while collaborators can', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  const assignee = new mongoose.Types.ObjectId();
+  const projectId = new mongoose.Types.ObjectId();
+  const owner = new mongoose.Types.ObjectId();
+  User.find = () => ({ select() { return this; }, limit: async () => [{ _id: assignee, role: 'team-lead' }] });
+  Project.findOne = async () => ({ _id: projectId, owner, members: [], viewers: [actor] });
+  const denied = res();
+  await createTask({ user: { _id: actor, role: 'manager' }, body: { title: 'Test', assignee, project: projectId } }, denied);
+  assert.equal(denied.statusCode, 400);
+  Project.findOne = async () => ({ _id: projectId, owner, members: [actor], viewers: [] });
+  const originalSave = Task.prototype.save;
+  const originalPopulate = Task.prototype.populate;
+  Task.prototype.save = async () => {};
+  Task.prototype.populate = async () => {};
+  try {
+    const allowed = res();
+    await createTask({ user: { _id: actor, role: 'manager' }, body: { title: 'Test', assignee, project: projectId } }, allowed);
+    assert.equal(allowed.statusCode, 201);
+  } finally { Task.prototype.save = originalSave; Task.prototype.populate = originalPopulate; }
+});
+
 test('assignees exclude superadmin profiles', async () => {
   let query;
   User.find = (filter) => {
@@ -297,6 +420,57 @@ test('manager and team lead assignee lists are limited to their direct teams', a
   await listTaskAssignees({ user: { _id: 'lead-1', role: 'team-lead' } }, res());
 
   assert.deepEqual(queries, [directReportQuery('manager-1'), directReportQuery('lead-1')]);
+});
+
+test('participant choices include active same-level peers without changing assignee choices', async () => {
+  for (const [role, reportRole] of [['director', 'manager'], ['manager', 'team-lead']]) {
+    const actor = new mongoose.Types.ObjectId();
+    const report = { _id: new mongoose.Types.ObjectId(), role: reportRole, name: 'Report' };
+    const peer = { _id: new mongoose.Types.ObjectId(), role, name: 'Peer' };
+    User.find = (filter) => ({
+      select() { return this; }, sort() { return this; },
+      limit() {
+        if (filter.$or) return Promise.resolve([report]);
+        assert.equal(filter.status, 'active');
+        assert.equal(filter.role, role);
+        assert.equal(filter._id.$ne, actor);
+        return Promise.resolve([peer]);
+      },
+    });
+    const participants = res();
+    await listTaskParticipants({ user: { _id: actor, role } }, participants);
+    assert.deepEqual(participants.body.data.map((person) => person.name), ['Peer', 'Report']);
+    const assignees = res();
+    await listTaskAssignees({ user: { _id: actor, role } }, assignees);
+    assert.deepEqual(assignees.body.data.map((person) => person.name), ['Report']);
+  }
+});
+
+test('task sharing permits active same-role peers and rejects other users', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  const assignee = new mongoose.Types.ObjectId();
+  const peer = new mongoose.Types.ObjectId();
+  const outsider = new mongoose.Types.ObjectId();
+  User.find = () => ({ select() { return this; }, limit: async () => [{ _id: assignee, role: 'team-lead' }] });
+  User.findOne = async (filter) => String(filter._id) === String(peer) && filter.status === 'active' && filter.role === 'manager' ? { _id: peer, role: 'manager' } : null;
+  const originalSave = Task.prototype.save;
+  const originalPopulate = Task.prototype.populate;
+  let saved;
+  Task.prototype.save = async function save() { saved = this; };
+  Task.prototype.populate = async () => {};
+  try {
+    const allowed = res();
+    await createTask({ user: { _id: actor, role: 'manager' }, body: { title: 'Shared', assignee, collaborators: [String(peer)], accessUsers: [String(peer)] } }, allowed);
+    assert.equal(allowed.statusCode, 201);
+    assert.equal(String(saved.collaborators[0]), String(peer));
+    assert.equal(String(saved.accessUsers[0]), String(peer));
+    const denied = res();
+    await createTask({ user: { _id: actor, role: 'manager' }, body: { title: 'Outside', assignee, accessUsers: [String(outsider)] } }, denied);
+    assert.equal(denied.statusCode, 400);
+  } finally {
+    Task.prototype.save = originalSave;
+    Task.prototype.populate = originalPopulate;
+  }
 });
 
 test('leadership assignee lists only include the next role in the reporting ladder', async () => {
@@ -976,10 +1150,11 @@ test('manager assigned-to-me excludes tasks reassigned outside their current hie
   };
 
   const response = res();
-  await listTasks({ user: { _id: managerId, role: 'manager' }, query: { assignedTo: 'me' } }, response);
+  await listTasks({ user: { _id: managerId, role: 'manager' }, query: { assignedTo: 'me', priority: 'Critical' } }, response);
 
   assert.equal(response.body.data.length, 0);
   assert.equal(taskQuery.assignee, managerId);
+  assert.equal(taskQuery.priority, 'Critical');
   assert.ok(taskQuery.$or.some((scope) => scope.assignments?.$elemMatch?.previousAssignee === managerId));
 });
 

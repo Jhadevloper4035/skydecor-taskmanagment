@@ -1,4 +1,5 @@
 import PageMetaData from '@/components/PageTitle'
+import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
 import { apiFetch } from '@/helpers/api'
@@ -201,28 +202,29 @@ const CreateUserPage = () => {
   return (
     <>
       <PageMetaData title={pageTitle} />
+      <PageBreadcrumb subName="User Management" title={pageTitle} />
       <Card className="border-0 shadow-sm">
         <CardBody className="p-3 p-lg-4">
-          <div className="d-flex align-items-center justify-content-between gap-3 mb-4">
+          <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
             <div>
               <h4 className="card-title mb-1">{pageTitle}</h4>
               <p className="text-muted mb-0">Create Directors, Managers, Team Leads, or team members. The reporting person is required where applicable.</p>
             </div>
-            <IconifyIcon icon="bx:user-plus" className="fs-28 text-primary" />
+            <Button type="button" size="sm" variant="outline-primary" onClick={() => setShowNewRoleModal(true)}>
+              <IconifyIcon icon="bx:plus" className="me-1" />
+              Manage account types
+            </Button>
           </div>
           {(error || storeError) && <Alert variant="danger">{error || storeError}</Alert>}
           {message && <Alert variant="success">{message}</Alert>}
           <Form onSubmit={createUser}>
             <Row className="g-3">
+              <Col xs={12}>
+                <h5 className="mb-0">Account and reporting</h5>
+              </Col>
               <Col md={canSelectReportingUser ? 6 : 12}>
-                <Form.Group>
-                  <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
-                    <Form.Label className="mb-0">Account type</Form.Label>
-                    <Button type="button" size="sm" variant="outline-primary" onClick={() => setShowNewRoleModal(true)}>
-                      <IconifyIcon icon="bx:plus" className="me-1" />
-                      Add account type
-                    </Button>
-                  </div>
+                <Form.Group controlId="create-user-role">
+                  <Form.Label>Account type</Form.Label>
                   <Form.Select value={form.role} onChange={(event) => {
                     setForm({ ...form, role: event.target.value as UserType['role'], manager: '', additionalDirectors: [], reportingTo: [] })
                     setAddDepartment(false)
@@ -232,57 +234,70 @@ const CreateUserPage = () => {
                     {!!selectableLeadershipRoles.length && <optgroup label="Leadership">{selectableLeadershipRoles.map((role) => <option key={role} value={role}>{roles.find((item) => item.name === role)?.label || roleLabel(role)}</option>)}</optgroup>}
                     {!!selectableTeamRoles.length && <optgroup label="Team members">{selectableTeamRoles.map((role) => <option key={role} value={role}>{roles.find((item) => item.name === role)?.label || roleLabel(role)}</option>)}</optgroup>}
                   </Form.Select>
-                  <Form.Text className="text-muted">Select the role first. Reporting and department options update automatically.</Form.Text>
                 </Form.Group>
               </Col>
               {canSelectReportingUser && (
                 <Col md={6}>
-                  <Form.Group>
+                  <Form.Group controlId="create-user-manager">
                     <Form.Label>{reportingLabel}</Form.Label>
                     <Form.Select required value={form.manager} onChange={(event) => setForm({ ...form, manager: event.target.value, reportingTo: [] })}>
                       <option value="">Select {reportingRole === 'team-lead' ? 'a team lead' : `a ${reportingRole}`}</option>
                       {reportingUsers.map((reportingUser) => <option key={reportingUser._id} value={reportingUser._id}>{reportingUser.name}</option>)}
                     </Form.Select>
-                    <Form.Text className="text-muted">
-                      {form.role === 'manager' ? 'This manager will report to the selected director.' : form.role === 'team-lead' ? 'This team lead will report to the selected manager.' : 'This user will report to the selected team lead.'}
-                    </Form.Text>
                   </Form.Group>
                 </Col>
               )}
+              <Col xs={12} className="pt-2">
+                <hr className="my-2" />
+                <h5 className="mb-0">User details</h5>
+              </Col>
               <Col md={6}>
-                <Form.Group>
+                <Form.Group controlId="create-user-name">
                   <Form.Label>Name</Form.Label>
                   <Form.Control required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
                 </Form.Group>
               </Col>
               <Col md={6}>
-                <Form.Group>
+                <Form.Group controlId="create-user-designation">
                   <Form.Label>Designation</Form.Label>
                   <Form.Control value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} placeholder="e.g. Finance Controller" />
                 </Form.Group>
               </Col>
               <Col md={6}>
-                <Form.Group>
+                <Form.Group controlId="create-user-email">
                   <Form.Label>Email</Form.Label>
                   <Form.Control required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
                 </Form.Group>
               </Col>
               <Col md={6}>
-                <Form.Group>
+                <Form.Group controlId="create-user-phone">
                   <Form.Label>Mobile Number</Form.Label>
                   <Form.Control required type="tel" inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="10-digit mobile number" />
                 </Form.Group>
               </Col>
               <Col md={6}>
-                <Form.Group>
+                <Form.Group controlId="create-user-password">
                   <Form.Label>Initial Password</Form.Label>
                   <Form.Control required type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} />
-                  <Form.Text className="text-muted">Share it only through an approved channel. The welcome email contains a secure password-change link.</Form.Text>
+                </Form.Group>
+              </Col>
+              <Col md={6}>
+                <Form.Group controlId="create-user-status">
+                  <Form.Label>Status</Form.Label>
+                  <Form.Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as UserType['status'] })}>
+                    {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+              <Col md={6}>
+                <Form.Group controlId="create-user-timezone">
+                  <Form.Label>Timezone</Form.Label>
+                  <Form.Control value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} />
                 </Form.Group>
               </Col>
               {form.role === 'manager' && isAdmin && (
                 <Col xs={12}>
-                  <Form.Group>
+                  <Form.Group controlId="create-user-additional-directors">
                     <Form.Label>Additional Directors</Form.Label>
                     <Form.Select
                       multiple
@@ -306,13 +321,13 @@ const CreateUserPage = () => {
                   {addDepartment && (
                     <Row className="g-3 mt-1">
                       <Col md={6}>
-                        <Form.Group>
+                        <Form.Group controlId="create-department-name">
                           <Form.Label>Department name</Form.Label>
                           <Form.Control required value={departmentName} onChange={(event) => setDepartmentName(event.target.value)} placeholder="e.g. Sales North" />
                         </Form.Group>
                       </Col>
                       <Col md={6}>
-                        <Form.Group>
+                        <Form.Group controlId="create-department-code">
                           <Form.Label>Department code</Form.Label>
                           <Form.Control required value={departmentCode} onChange={(event) => setDepartmentCode(event.target.value)} placeholder="e.g. SALES-N" />
                         </Form.Group>
@@ -324,20 +339,6 @@ const CreateUserPage = () => {
                   )}
                 </Col>
               )}
-              <Col md={6}>
-                <Form.Group>
-                  <Form.Label>Status</Form.Label>
-                  <Form.Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as UserType['status'] })}>
-                    {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
-                  </Form.Select>
-                </Form.Group>
-              </Col>
-              <Col md={6}>
-                <Form.Group>
-                  <Form.Label>Timezone</Form.Label>
-                  <Form.Control value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} />
-                </Form.Group>
-              </Col>
             </Row>
 
             <div className="d-flex justify-content-end mt-4">

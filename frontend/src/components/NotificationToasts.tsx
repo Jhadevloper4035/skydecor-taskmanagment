@@ -4,6 +4,7 @@ import { toast } from 'react-toastify'
 import { apiFetch } from '@/helpers/api'
 import { subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 
 type AppNotification = {
   _id: string
@@ -19,6 +20,7 @@ const NotificationToasts = () => {
 
   useEffect(() => {
     if (!token) {
+      useNotificationStore.getState().setUnreadCount(0)
       initialized.current = false
       shown.current.clear()
       return
@@ -28,8 +30,9 @@ const NotificationToasts = () => {
     const load = async () => {
       const version = ++loadVersion.current
       try {
-        const res = await apiFetch<{ data: AppNotification[] }>('/notifications/unread', { token })
+        const res = await apiFetch<{ data: AppNotification[]; unreadCount: number }>('/notifications/unread', { token })
         if (stopped || version !== loadVersion.current) return
+        useNotificationStore.getState().setUnreadCount(res.unreadCount)
 
         if (!initialized.current) {
           res.data.forEach((item) => shown.current.add(item._id))
@@ -52,12 +55,15 @@ const NotificationToasts = () => {
         loadVersion.current += 1
         shown.current.forEach((id) => toast.dismiss(id))
         shown.current.clear()
+        useNotificationStore.getState().setUnreadCount(0)
+        load()
         return
       }
       ids.forEach((id) => {
         shown.current.add(id)
         toast.dismiss(id)
       })
+      load()
     })
     load()
     const timer = window.setInterval(load, 15000)

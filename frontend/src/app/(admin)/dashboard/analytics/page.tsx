@@ -129,8 +129,8 @@ const AdminDashboard = () => {
 
   return (
     <>
-      <PageBreadcrumb title="Task Dashboard" subName="Task Management" />
-      <PageMetaData title="Task Dashboard" />
+      <PageBreadcrumb title="Admin Dashboard" subName="Task Management" />
+      <PageMetaData title="Admin Dashboard" />
 
       <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-4">
         <div className="text-muted">Team task overview for ownership, priority, deadlines, and blockers.</div>

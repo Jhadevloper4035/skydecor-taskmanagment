@@ -19,6 +19,7 @@ const authSessionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    sessionVersion: String,
     userAgent: String,
     ipAddress: String,
     expiresAt: {

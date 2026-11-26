@@ -4,10 +4,8 @@ import { Collapse } from 'react-bootstrap'
 import { Link, useLocation } from 'react-router-dom'
 
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
-import { apiFetch } from '@/helpers/api'
 import { findAllParent, findMenuItem, getMenuItemFromURL } from '@/helpers/menu'
-import { subscribeToNotificationsRead } from '@/helpers/notificationEvents'
-import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 import type { MenuItemType, SubMenus } from '@/types/menu'
 
 const MenuItemWithChildren = ({ item, className, linkClassName, subMenuClassName, activeMenuItems, toggleMenu }: SubMenus) => {
@@ -111,19 +109,12 @@ type AppMenuProps = {
 
 const AppMenu = ({ menuItems }: AppMenuProps) => {
   const { pathname } = useLocation()
-  const token = useAuthStore((state) => state.token)
+  const notificationCount = useNotificationStore((state) => state.unreadCount)
 
   const [activeMenuItems, setActiveMenuItems] = useState<Array<string>>([])
-  const [notificationCount, setNotificationCount] = useState(0)
   const toggleMenu = (menuItem: MenuItemType, show: boolean) => {
     if (show) setActiveMenuItems([menuItem.key, ...findAllParent(menuItems, menuItem)])
   }
-
-  const loadNotificationCount = useCallback(async () => {
-    if (!token) return setNotificationCount(0)
-    const res = await apiFetch<{ data: Array<{ _id: string }> }>('/notifications/unread', { token })
-    setNotificationCount(res.data.length)
-  }, [token])
 
   const getActiveClass = useCallback(
     (item: MenuItemType) => {
@@ -183,21 +174,11 @@ const AppMenu = ({ menuItems }: AppMenuProps) => {
     if (menuItems && menuItems.length > 0) activeMenu()
   }, [activeMenu, menuItems])
 
-  useEffect(() => {
-    loadNotificationCount().catch(() => setNotificationCount(0))
-    const timer = window.setInterval(() => loadNotificationCount().catch(() => setNotificationCount(0)), 15000)
-    const unsubscribe = subscribeToNotificationsRead(() => loadNotificationCount().catch(() => setNotificationCount(0)))
-    return () => {
-      window.clearInterval(timer)
-      unsubscribe()
-    }
-  }, [loadNotificationCount])
-
   return (
     <ul className="navbar-nav">
       {(menuItems || []).map((item, idx) => {
         const menuItem = item.key === 'notifications' && notificationCount > 0
-          ? { ...item, badge: { variant: 'danger', text: String(notificationCount) } }
+          ? { ...item, badge: { variant: 'danger', text: notificationCount > 99 ? '99+' : String(notificationCount) } }
           : item
 
         return (

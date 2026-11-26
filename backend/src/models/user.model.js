@@ -117,12 +117,14 @@ const userSchema = new mongoose.Schema(
     },
     lastLoginAt: Date,
     passwordChangedAt: Date,
+    sessionVersion: { type: String, select: false },
   },
   {
     timestamps: true,
     toJSON: {
       transform(doc, ret) {
         delete ret.passwordHash;
+        delete ret.sessionVersion;
         return ret;
       },
     },

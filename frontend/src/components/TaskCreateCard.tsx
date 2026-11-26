@@ -16,7 +16,7 @@ import { formatFileSize } from '@/utils/other'
 
 type TaskAttachment = { key: string; url?: string; contentType?: string; originalName?: string; size?: number; checksum?: string; attachmentToken?: string }
 type AssigneeOption = { value: string; label: string }
-type TaskProject = { _id: string; name: string; code?: string; department?: { _id: string; name: string } }
+type TaskProject = { _id: string; name: string; code?: string; department?: { _id: string; name: string }; owner?: { _id: string }; members?: { _id: string }[] }
 type TaskMilestone = { _id: string; name: string; project?: string | Pick<TaskProject, '_id'>; dueDate?: string }
 type Task = {
   _id: string
@@ -78,6 +78,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const token = useAuthStore((state) => state.token)
   const user = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<UserType[]>([])
+  const [participants, setParticipants] = useState<UserType[]>([])
   const [projects, setProjects] = useState<TaskProject[]>([])
   const [milestones, setMilestones] = useState<TaskMilestone[]>([])
   const [taskOwnerIds, setTaskOwnerIds] = useState<string[]>([])
@@ -105,18 +106,20 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
     setLoading(true)
     Promise.all([
       canAssign ? apiFetch<{ data: UserType[] }>('/tasks/assignees', { token }) : Promise.resolve({ data: [] }),
+      canAssign ? apiFetch<{ data: UserType[] }>('/tasks/participants', { token }) : Promise.resolve({ data: [] }),
       canAssign ? apiFetch<{ data: TaskProject[] }>('/projects', { token }) : Promise.resolve({ data: [] }),
-      taskId && canAssign ? apiFetch<{ data: TaskMilestone[] }>('/projects/milestones', { token }) : Promise.resolve({ data: [] }),
+      canAssign ? apiFetch<{ data: TaskMilestone[] }>('/projects/milestones', { token }) : Promise.resolve({ data: [] }),
       taskId ? apiFetch<{ data: Task }>(`/tasks/${taskId}`, { token }) : Promise.resolve(undefined),
     ])
-      .then(([userRes, projectRes, milestoneRes, taskRes]) => {
+      .then(([userRes, participantRes, projectRes, milestoneRes, taskRes]) => {
         const availableUsers = [...userRes.data]
         const currentAssignee = taskRes?.data?.assignee
         if (currentAssignee && typeof currentAssignee === 'object' && !availableUsers.some((person) => person._id === currentAssignee._id)) {
           availableUsers.push(currentAssignee)
         }
         setUsers(availableUsers)
-        setProjects(projectRes.data)
+        setParticipants(participantRes.data)
+        setProjects(projectRes.data.filter((project) => user?.role === 'admin' || project.owner?._id === user?._id || project.members?.some((member) => member._id === user?._id)))
         setMilestones(milestoneRes.data)
         if (taskRes?.data) {
           const task = taskRes.data
@@ -139,7 +142,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
       .finally(() => setLoading(false))
-  }, [canAssign, taskId, token])
+  }, [canAssign, taskId, token, user?._id, user?.role])
 
   const uploadFiles = async (files: UploadFileType[]) => {
     if (!token || !files.length) return
@@ -186,11 +189,12 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
         description: form.description,
         projectEpic: form.projectEpic,
         project: form.project,
+        milestone: form.milestone,
         attachments: form.attachments,
         collaborators: form.collaborators,
         accessUsers: form.accessUsers,
         ...(taskId
-          ? { milestone: form.milestone, status: form.status }
+          ? { status: form.status }
           : { priority: form.priority, dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : '' }),
       }
       const response = await apiFetch<{ data: Task }>(taskId ? `/tasks/${taskId}` : '/tasks', {
@@ -217,6 +221,10 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const assigneeOptions: AssigneeOption[] = users.map((user) => ({
     value: user._id,
     label: `${user.name} (${user.email}) - ${user.role}`,
+  }))
+  const participantOptions: AssigneeOption[] = participants.map((person) => ({
+    value: person._id,
+    label: `${person.name} (${person.email}) - ${person.role}`,
   }))
 
   return (
@@ -274,8 +282,8 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 <ReactSelect<AssigneeOption, true>
                   isMulti
                   classNamePrefix="react-select"
-                  options={assigneeOptions.filter((option) => option.value !== form.assignee)}
-                  value={assigneeOptions.filter((option) => form.collaborators.includes(option.value))}
+                  options={participantOptions.filter((option) => option.value !== form.assignee && !form.accessUsers.includes(option.value))}
+                  value={participantOptions.filter((option) => form.collaborators.includes(option.value))}
                   onChange={(options) => setForm({ ...form, collaborators: options.map((option) => option.value) })}
                   placeholder="Optional team members who can contribute"
                 />
@@ -287,8 +295,8 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 <ReactSelect<AssigneeOption, true>
                   isMulti
                   classNamePrefix="react-select"
-                  options={assigneeOptions.filter((option) => option.value !== form.assignee && !form.collaborators.includes(option.value))}
-                  value={assigneeOptions.filter((option) => form.accessUsers.includes(option.value))}
+                  options={participantOptions.filter((option) => option.value !== form.assignee && !form.collaborators.includes(option.value))}
+                  value={participantOptions.filter((option) => form.accessUsers.includes(option.value))}
                   onChange={(options) => setForm({ ...form, accessUsers: options.map((option) => option.value) })}
                   placeholder="Optional read-only team access"
                 />
@@ -302,13 +310,13 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 {projects.map((project) => <option value={project._id} key={project._id}>{project.name}{project.department?.name ? ` · ${project.department.name}` : ''}</option>)}
               </Form.Select>
             </Form.Group>
-            {taskId && <Form.Group as={Col} lg={4} md={6}>
+            <Form.Group as={Col} lg={4} md={6}>
               <Form.Label className="fs-14 mb-1">Milestone</Form.Label>
               <Form.Select value={form.milestone} disabled={!form.project} onChange={(event) => setForm({ ...form, milestone: event.target.value })}>
                 <option value="">No milestone</option>
                 {milestones.filter((milestone) => (typeof milestone.project === 'object' ? milestone.project._id : milestone.project) === form.project).map((milestone) => <option value={milestone._id} key={milestone._id}>{milestone.name}</option>)}
               </Form.Select>
-            </Form.Group>}
+            </Form.Group>
             <Form.Group as={Col} lg={4} md={6}>
               <Form.Label className="fs-14 mb-1">Priority</Form.Label>
               <Form.Select disabled={Boolean(taskId)} value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>

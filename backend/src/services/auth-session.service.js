@@ -23,6 +23,7 @@ export async function createSession(user, req) {
     user: user._id,
     tokenHash,
     accessTokenJti: access.accessTokenJti,
+    sessionVersion: user.sessionVersion || null,
     userAgent: String(req.get('user-agent') || '').slice(0, 300),
     ipAddress: req.ip,
     expiresAt,
@@ -62,7 +63,7 @@ export async function rotateSession(refreshToken, req) {
     { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
     { revokedAt: now, replacedBy: newTokenHash },
     { returnDocument: 'after' },
-  ).populate('user');
+  ).populate({ path: 'user', select: '+sessionVersion' });
 
   if (!session) {
     const reused = await AuthSession.findOne({ tokenHash }).populate('user');
@@ -72,7 +73,7 @@ export async function rotateSession(refreshToken, req) {
     return null;
   }
 
-  if (session.user?.status !== 'active' || session.user?.role === 'superadmin') {
+  if (session.user?.status !== 'active' || session.user?.role === 'superadmin' || (session.sessionVersion || null) !== (session.user?.sessionVersion || null)) {
     return null;
   }
 
@@ -85,6 +86,7 @@ export async function rotateSession(refreshToken, req) {
     user: session.user._id,
     tokenHash: newTokenHash,
     accessTokenJti: access.accessTokenJti,
+    sessionVersion: session.user.sessionVersion || null,
     userAgent: String(req.get('user-agent') || '').slice(0, 300),
     ipAddress: req.ip,
     expiresAt,

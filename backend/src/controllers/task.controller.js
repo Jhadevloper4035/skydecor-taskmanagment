@@ -7,6 +7,7 @@ import { descendantIds, directReports } from '../services/hierarchy.service.js';
 import { recordAudit } from '../services/audit.service.js';
 import { notifyUsers } from '../services/notification.service.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
+import mongoose from 'mongoose';
 
 const TASK_MANAGEMENT_ADMIN_ROLES = ['admin'];
 const TASK_MONITORING_ROLES = ['admin'];
@@ -255,18 +256,22 @@ async function findCollaborators(user, value, assigneeId) {
 
   const collaborators = [];
   for (const id of ids) {
-    const collaborator = await findAssignee(user, id);
+    let collaborator = await findAssignee(user, id);
+    if (!collaborator && ['director', 'manager'].includes(user.role) && String(id) !== userId(user) && mongoose.isValidObjectId(id)) {
+      collaborator = await User.findOne({ _id: id, status: 'active', role: user.role });
+    }
     if (!collaborator) return null;
     if (userId(collaborator) !== userId(assigneeId)) collaborators.push(collaborator._id);
   }
   return collaborators;
 }
 
-async function findTaskProject(user, id) {
-  if (!id) return null;
+async function findTaskProject(user, id, includeViewers = false) {
+  if (!id || !mongoose.isValidObjectId(id)) return null;
   const project = await Project.findOne({ _id: id, status: 'active' });
   if (!project) return null;
   if (canManageAllTasks(user) || userId(project.owner) === userId(user) || (project.members || []).some((member) => userId(member) === userId(user))) return project;
+  if (includeViewers && (project.viewers || []).some((viewer) => userId(viewer) === userId(user))) return project;
   return null;
 }
 
@@ -274,6 +279,7 @@ async function applyTaskStructure(task, body, user) {
   if (body.project === undefined && body.milestone === undefined) return '';
   if (body.project !== undefined) {
     if (!body.project) {
+      if (body.milestone) return 'Select a project before selecting a milestone';
       task.project = undefined;
       task.department = undefined;
       task.milestone = undefined;
@@ -291,6 +297,7 @@ async function applyTaskStructure(task, body, user) {
     return '';
   }
   if (!task.project) return 'Select a project before selecting a milestone';
+  if (!mongoose.isValidObjectId(body.milestone)) return 'Select an active milestone for this project';
   const milestone = await Milestone.findOne({ _id: body.milestone, project: task.project, status: { $ne: 'cancelled' } });
   if (!milestone) return 'Select an active milestone for this project';
   task.milestone = milestone._id;
@@ -380,8 +387,64 @@ export async function listTaskAssignees(req, res) {
   return res.json({ data: users });
 }
 
+export async function listTaskParticipants(req, res) {
+  if (!canAssignTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (canManageAllTasks(req.user)) return listTaskAssignees(req, res);
+  const reports = (await directReports(req.user._id, 'name email role status manager reportingTo'))
+    .filter((report) => canAssignToRole(req.user, report.role));
+  const peers = ['director', 'manager'].includes(req.user.role)
+    ? await User.find({ status: 'active', role: req.user.role, _id: { $ne: req.user._id } }).select('name email role status').sort({ name: 1 }).limit(1000)
+    : [];
+  const people = [...new Map([...reports, ...peers].map((person) => [userId(person), person])).values()];
+  people.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  return res.json({ data: people });
+}
+
+export async function getProjectTaskSummary(req, res) {
+  const { projectId } = req.params;
+  if (!mongoose.isValidObjectId(projectId)) return res.status(400).json({ error: { message: 'Invalid project ID' } });
+  if (!(await findTaskProject(req.user, projectId, true))) return res.status(404).json({ error: { message: 'Project not found' } });
+  const filter = await taskQueryFor(req.user, { project: new mongoose.Types.ObjectId(projectId), archivedAt: null });
+  const now = new Date();
+  const milestoneFilter = { project: new mongoose.Types.ObjectId(projectId), status: { $in: ['planned', 'active', 'completed'] } };
+  const progressFilter = Task.find({ ...filter, milestone: { $type: 'objectId' } }).cast(Task);
+  const [total, completed, overdue, onTime, late, assigneeIds, activeMilestoneIds, milestoneTasks] = await Promise.all([
+    Task.countDocuments(filter),
+    Task.countDocuments({ ...filter, status: 'Done' }),
+    Task.countDocuments({ ...filter, status: { $ne: 'Done' }, dueDate: { $lt: now } }),
+    Task.countDocuments({ ...filter, status: 'Done', dueDate: { $type: 'date' }, completedAt: { $type: 'date' }, $expr: { $lte: ['$completedAt', '$dueDate'] } }),
+    Task.countDocuments({ ...filter, status: 'Done', dueDate: { $type: 'date' }, completedAt: { $type: 'date' }, $expr: { $gt: ['$completedAt', '$dueDate'] } }),
+    Task.distinct('assignee', filter),
+    Milestone.distinct('_id', milestoneFilter),
+    Task.aggregate([
+      { $match: progressFilter },
+      { $group: { _id: '$milestone', total: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ['$status', 'Done'] }, 1, 0] } } } },
+    ]),
+  ]);
+  const assignees = await User.find({ _id: { $in: assigneeIds } }).select('name role').sort({ name: 1 });
+  const milestoneCount = activeMilestoneIds.length;
+  const activeIds = new Set(activeMilestoneIds.map(String));
+  const milestoneProgress = milestoneTasks.filter((item) => activeIds.has(String(item._id))).map((item) => ({ milestone: item._id, total: item.total, completed: item.completed, percent: (item.completed / item.total) * 100 }));
+  const projectProgress = milestoneCount ? milestoneProgress.reduce((sum, item) => sum + item.percent, 0) / milestoneCount : 0;
+  return res.json({ data: { total, completed, open: total - completed, overdue, completedOnTime: onTime, completedLate: late, assignees, milestoneCount, milestoneProgress, projectProgress } });
+}
+
 export async function listTasks(req, res) {
   const extra = req.query.status ? { status: req.query.status } : {};
+  let projectPage;
+  if (req.query.project !== undefined) {
+    if (!mongoose.isValidObjectId(req.query.project)) return res.status(400).json({ error: { message: 'Invalid project ID' } });
+    if (!(await findTaskProject(req.user, req.query.project, true))) return res.status(404).json({ error: { message: 'Project not found' } });
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.status(400).json({ error: { message: 'Invalid page' } });
+    projectPage = page;
+    extra.project = req.query.project;
+    extra.archivedAt = null;
+  }
+  if (req.query.priority !== undefined) {
+    if (!TASK_PRIORITIES.includes(req.query.priority)) return res.status(400).json({ error: { message: 'Invalid task priority' } });
+    extra.priority = req.query.priority;
+  }
   if (req.query.createdBy === 'me') extra.createdBy = req.user._id;
   if (req.query.assignedTo === 'me') {
     extra.assignee = req.user._id;
@@ -397,7 +460,8 @@ export async function listTasks(req, res) {
     extra.assignee = { $in: users.map((user) => user._id) };
   }
 
-  const tasks = await Task.find(await taskQueryFor(req.user, extra))
+  const filter = await taskQueryFor(req.user, extra);
+  let query = Task.find(filter)
     .populate({
       path: 'assignee',
       select: 'name email role status manager',
@@ -412,10 +476,13 @@ export async function listTasks(req, res) {
     .populate('collaborators', 'name email role status')
     .populate('completedBy', 'name email role status')
     .populate('department project milestone', 'name code dueDate status')
-    .sort({ dueDate: 1, createdAt: -1 })
-    .limit(req.user.role === 'director' ? 1000 : 100);
+    .sort({ dueDate: 1, createdAt: -1, _id: 1 });
 
-  return res.json({ data: await Promise.all(tasks.map(taskData)) });
+  if (projectPage) query = query.skip((projectPage - 1) * 100).limit(100);
+  else query = query.limit(req.user.role === 'director' ? 1000 : 100);
+  const [tasks, total] = await Promise.all([query, projectPage ? Task.countDocuments(filter) : Promise.resolve(undefined)]);
+
+  return res.json({ data: await Promise.all(tasks.map(taskData)), ...(projectPage ? { meta: { page: projectPage, total, limit: 100 } } : {}) });
 }
 
 export async function listReviewQueue(req, res) {
@@ -424,6 +491,19 @@ export async function listReviewQueue(req, res) {
     .sort({ submittedForReviewAt: 1 })
     .limit(100);
   return res.json({ data: await Promise.all(tasks.map(taskData)) });
+}
+
+export async function getMyCompletionSummary(req, res) {
+  if (req.user.role !== 'manager') return res.status(403).json({ error: { message: 'Forbidden' } });
+  const [summary] = await Task.aggregate([
+    { $match: { assignee: req.user._id, status: 'Done', archivedAt: null, dueDate: { $type: 'date' }, completedAt: { $type: 'date' } } },
+    { $group: {
+      _id: null,
+      onTime: { $sum: { $cond: [{ $lte: ['$completedAt', '$dueDate'] }, 1, 0] } },
+      late: { $sum: { $cond: [{ $gt: ['$completedAt', '$dueDate'] }, 1, 0] } },
+    } },
+  ]);
+  return res.json({ data: { onTime: summary?.onTime || 0, late: summary?.late || 0 } });
 }
 
 export async function listTaskLeaderboard(req, res) {

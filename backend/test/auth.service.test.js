@@ -11,6 +11,7 @@ import { rateLimit } from '../src/middleware/rate-limit.middleware.js';
 import { createAccessTokenPair, isAccessTokenBlocked, rotateSession } from '../src/services/auth-session.service.js';
 import { createPasswordResetCode, hashPassword, hashPasswordResetCode, verifyPassword, verifyPasswordResetCode } from '../src/services/password.service.js';
 import { createAccessToken, hashRefreshToken, verifyAccessToken } from '../src/services/token.service.js';
+import { authenticate } from '../src/middleware/auth.middleware.js';
 
 const originals = {
   authCreate: AuthSession.create,
@@ -80,6 +81,20 @@ test('access token verification rejects tampered tokens', () => {
   const [header, payload] = token.split('.');
 
   assert.equal(verifyAccessToken(`${header}.${payload}.bad-signature`), null);
+});
+
+test('an access token is rejected after its session version changes', async () => {
+  const token = createAccessToken({ id: 'user-1', role: 'sales', sessionVersion: 'old' });
+  BlockedToken.exists = async () => false;
+  User.findById = () => ({ select: async () => ({ _id: 'user-1', role: 'sales', status: 'active', sessionVersion: 'new' }) });
+  let error;
+  await authenticate({ get: () => `Bearer ${token}` }, {}, (value) => { error = value; });
+  assert.equal(error?.statusCode, 401);
+});
+
+test('an old refresh session cannot be rotated after the session version changes', async () => {
+  AuthSession.findOneAndUpdate = () => ({ populate: async () => ({ sessionVersion: 'old', user: { _id: 'user-1', status: 'active', role: 'sales', sessionVersion: 'new' } }) });
+  assert.equal(await rotateSession('old-refresh-token', { get: () => '', ip: '127.0.0.1' }), null);
 });
 
 test('refresh rotation revokes old session and blocks old access token id', async () => {

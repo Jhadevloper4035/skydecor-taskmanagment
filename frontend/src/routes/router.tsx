@@ -4,8 +4,8 @@ import AuthLayout from '@/layouts/AuthLayout'
 import { useAuthContext } from '@/context/useAuthContext'
 import { appRoutes, authRoutes } from '@/routes/index'
 import AdminLayout from '@/layouts/AdminLayout'
+import { dashboardPath } from '@/helpers/dashboardPath'
 
-const dashboardPath = (role?: string) => (role === 'admin' ? '/dashboard' : '/dashboard/sales')
 const publicPaths = ['/auth/sign-in', '/auth/setup-admin', '/auth/setup-superadmin', '/auth/reset-pass', '/auth/reset-pass-2']
 const passwordResetPaths = ['/auth/reset-pass', '/auth/reset-pass-2']
 

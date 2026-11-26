@@ -51,7 +51,6 @@ const emptyEditForm = {
   reportingTo: [] as string[],
   status: 'active' as UserType['status'],
   timezone: 'UTC',
-  password: '',
 }
 
 const UsersPage = () => {
@@ -68,7 +67,11 @@ const UsersPage = () => {
   const updateUserInStore = useUserManagementStore((state) => state.updateUser)
   const [editingUser, setEditingUser] = useState<UserType | null>(null)
   const [editForm, setEditForm] = useState(emptyEditForm)
-  const [visiblePassword, setVisiblePassword] = useState(false)
+  const [passwordUser, setPasswordUser] = useState<UserType | null>(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [sendingWelcome, setSendingWelcome] = useState('')
   const [error, setError] = useState('')
@@ -157,7 +160,7 @@ const UsersPage = () => {
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
   }, [canManageUsers, clearUsers, fetchRoles, fetchUsers, token])
 
-  const updateUser = async (id: string, patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null }) => {
+  const updateUser = async (id: string, patch: Omit<Partial<UserType>, 'manager'> & { manager?: string | null }) => {
     setError('')
     setMessage('')
 
@@ -169,6 +172,31 @@ const UsersPage = () => {
       setError(e instanceof Error ? e.message : 'Unable to update user')
       return false
     }
+  }
+
+  const closePasswordModal = () => {
+    setPasswordUser(null)
+    setNewPassword('')
+    setConfirmPassword('')
+    setPasswordError('')
+  }
+
+  const resetPassword = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!passwordUser) return
+    if (newPassword !== confirmPassword) { setPasswordError('Passwords do not match'); return }
+    setPasswordError('')
+    setPasswordSaving(true)
+    try {
+      await apiFetch(`/users/${passwordUser._id}/reset-password`, { method: 'POST', token, body: JSON.stringify({ password: newPassword }) })
+      const isOwnAccount = passwordUser._id === user?._id
+      const name = passwordUser.name
+      closePasswordModal()
+      if (isOwnAccount) useAuthStore.getState().clearSession()
+      else setMessage(`Password changed for ${name}. Their existing sessions have been signed out.`)
+    } catch (cause) {
+      setPasswordError(cause instanceof Error ? cause.message : 'Unable to change password')
+    } finally { setPasswordSaving(false) }
   }
 
   const sendWelcomeEmail = async (item: UserType) => {
@@ -188,7 +216,6 @@ const UsersPage = () => {
 
   const openEdit = (item: UserType) => {
     setEditingUser(item)
-    setVisiblePassword(false)
     setEditForm({
       name: item.name,
       email: item.email,
@@ -200,14 +227,12 @@ const UsersPage = () => {
       reportingTo: item.reportingTo || [item.manager, ...(item.additionalDirectors || [])].filter((id): id is string => Boolean(id)),
       status: item.status,
       timezone: item.timezone || 'UTC',
-      password: '',
     })
   }
 
   const closeEdit = () => {
     setEditingUser(null)
     setEditForm(emptyEditForm)
-    setVisiblePassword(false)
   }
 
   const saveEdit = async (event: FormEvent) => {
@@ -233,7 +258,7 @@ const UsersPage = () => {
       return
     }
 
-    const patch: Omit<Partial<UserType>, 'manager'> & { password?: string; manager?: string | null } = {
+    const patch: Omit<Partial<UserType>, 'manager'> & { manager?: string | null } = {
       name,
       email,
       phone,
@@ -246,8 +271,6 @@ const UsersPage = () => {
     }
 
     if (isAdmin) patch.reportingTo = editForm.reportingTo
-
-    if (editForm.password.trim()) patch.password = editForm.password.trim()
 
     if (await updateUser(editingUser._id, patch)) {
       closeEdit()
@@ -303,23 +326,22 @@ const UsersPage = () => {
         <CardBody>
           {(error || storeError) && <Alert variant="danger">{error || storeError}</Alert>}
           {message && <Alert variant="success">{message}</Alert>}
-          <Form className="rounded-3 border bg-light p-3 mb-4" onSubmit={searchUsers}>
-            <div className="d-flex align-items-center justify-content-between gap-3 mb-3">
+          <Form className="rounded-3 border p-3 p-lg-4 mb-4" onSubmit={searchUsers}>
+            <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
               <div>
                 <h5 className="mb-0">Find users</h5>
                 <div className="text-muted fs-13">Use one or more filters to narrow the directory.</div>
               </div>
-              {hasFilters && <Button type="button" size="sm" variant="outline-secondary" onClick={clearFilters}>Clear filters</Button>}
             </div>
             <Row className="g-3 align-items-end">
-              <Col lg={3}>
+              <Col md={6} xl={4}>
                 <Form.Label htmlFor="user-search">Search users</Form.Label>
                 <InputGroup>
                   <InputGroup.Text><IconifyIcon icon="bx:search" /></InputGroup.Text>
                   <Form.Control id="user-search" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Name, email, mobile, or role" />
                 </InputGroup>
               </Col>
-              <Col sm={6} lg={2}>
+              <Col sm={6} md={6} xl={2}>
                 <Form.Label htmlFor="department-filter">Department</Form.Label>
                 <Form.Select id="department-filter" value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}>
                   <option value="">All departments</option>
@@ -328,7 +350,7 @@ const UsersPage = () => {
                   ))}
                 </Form.Select>
               </Col>
-              <Col sm={6} lg={2}>
+              <Col sm={6} md={6} xl={2}>
                 <Form.Label htmlFor="manager-filter">Manager</Form.Label>
                 <Form.Select id="manager-filter" value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
                   <option value="">All managers</option>
@@ -337,7 +359,7 @@ const UsersPage = () => {
                   ))}
                 </Form.Select>
               </Col>
-              <Col sm={6} lg={2}>
+              <Col sm={6} md={6} xl={2}>
                 <Form.Label htmlFor="role-filter">Group</Form.Label>
                 <Form.Select id="role-filter" value={roleFilter} onChange={(event) => setDirectoryGroup(event.target.value)}>
                   <option value="">All users</option>
@@ -346,17 +368,18 @@ const UsersPage = () => {
                   <option value="team-lead">Team leads</option>
                 </Form.Select>
               </Col>
-              <Col sm={6} lg={2}>
+              <Col sm={6} md={6} xl={2}>
                 <Form.Label htmlFor="status-filter">Status</Form.Label>
                 <Form.Select id="status-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                   <option value="">All statuses</option>
                   {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
                 </Form.Select>
               </Col>
-              <Col sm={6} lg={1} className="d-flex align-items-end gap-2">
-                <Button type="submit" className="flex-grow-1">Search</Button>
-              </Col>
             </Row>
+            <div className="d-flex flex-wrap justify-content-end gap-2 mt-3">
+              {hasFilters && <Button type="button" variant="outline-secondary" onClick={clearFilters}>Clear filters</Button>}
+              <Button type="submit">Search</Button>
+            </div>
           </Form>
           <div className="d-flex justify-content-between align-items-center pt-1 mb-3">
             <div>
@@ -365,15 +388,16 @@ const UsersPage = () => {
             </div>
             {loading && users.length ? <Spinner className="spinner-border-sm" tag="span" /> : null}
           </div>
-          <div className="table-responsive">
-            <Table className="align-middle mb-0" style={{ minWidth: 760 }}>
+          <p className="text-muted fs-13 d-lg-none mb-2">Scroll horizontally to see all user details and actions.</p>
+          <div className="table-responsive" role="region" aria-label="Users directory" tabIndex={0}>
+            <Table className="align-middle mb-0" style={{ minWidth: 900 }}>
               <thead>
                 <tr>
                   <th>User</th>
                   <th style={{ minWidth: 170 }}>Role / Designation</th>
                   <th style={{ minWidth: 160 }}>Reports To / Team</th>
                   <th style={{ minWidth: 120 }}>Status</th>
-                  <th style={{ minWidth: 270 }} className="text-end">
+                  <th style={{ minWidth: 250 }} className="text-end">
                     Actions
                   </th>
                 </tr>
@@ -405,8 +429,9 @@ const UsersPage = () => {
                       <Badge bg={statusBadge(item.status)}>{item.status}</Badge>
                     </td>
                     <td className="text-end">
-                      <div className="d-inline-flex align-items-center justify-content-end gap-2 text-nowrap">
+                      <div className="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2 text-nowrap">
                         {isAdmin && <Button size="sm" variant="outline-primary" type="button" disabled={item.status !== 'active' || !item.email || !!sendingWelcome} onClick={() => sendWelcomeEmail(item)} title={item.status !== 'active' ? 'Only active users can receive welcome emails' : 'Send welcome email'}><IconifyIcon icon="bx:envelope" className="me-1" />{sendingWelcome === item._id ? 'Queuing…' : 'Welcome email'}</Button>}
+                        {isAdmin && <Button size="sm" variant="outline-secondary" type="button" onClick={() => { setPasswordError(''); setPasswordUser(item) }}><IconifyIcon icon="bx:key" className="me-1" />Reset password</Button>}
                         {isAdmin && ['manager', 'team-lead'].includes(item.role) && (
                           <Link to={`/users/managers/${item._id}`} className="btn btn-sm btn-outline-secondary">
                             View Team
@@ -420,8 +445,10 @@ const UsersPage = () => {
                           size="sm"
                           variant={item.status === 'suspended' ? 'outline-success' : 'outline-danger'}
                           type="button"
+                          disabled={item.role === 'admin'}
+                          title={item.role === 'admin' ? 'The admin account must remain active' : undefined}
                           className="d-inline-flex align-items-center gap-1"
-                          onClick={() => updateUser(item._id, { status: item.status === 'suspended' ? 'active' : 'suspended' })}>
+                          onClick={() => { if (window.confirm(`${item.status === 'suspended' ? 'Unlock' : 'Lock'} ${item.name}’s account?${item.status === 'suspended' ? '' : ' They will be signed out.'}`)) void updateUser(item._id, { status: item.status === 'suspended' ? 'active' : 'suspended' }) }}>
                           <IconifyIcon icon={item.status === 'suspended' ? 'bx:lock-open' : 'bx:lock'} />
                           {item.status === 'suspended' ? 'Unlock' : 'Lock'}
                         </Button>
@@ -532,20 +559,6 @@ const UsersPage = () => {
               <Form.Label>Timezone</Form.Label>
               <Form.Control value={editForm.timezone} onChange={(event) => setEditForm({ ...editForm, timezone: event.target.value })} />
             </Form.Group>
-            <Form.Group>
-              <Form.Label>New Password</Form.Label>
-              <InputGroup>
-                <Form.Control
-                  type={visiblePassword ? 'text' : 'password'}
-                  value={editForm.password}
-                  onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
-                  placeholder="Leave blank to keep current password"
-                />
-                <Button variant="outline-secondary" type="button" aria-label={visiblePassword ? 'Hide password' : 'Show password'} onClick={() => setVisiblePassword(!visiblePassword)}>
-                  <IconifyIcon icon={visiblePassword ? 'bx:hide' : 'bx:show'} />
-                </Button>
-              </InputGroup>
-            </Form.Group>
           </Modal.Body>
           <Modal.Footer>
             <Button variant="outline-secondary" type="button" onClick={closeEdit}>
@@ -556,6 +569,18 @@ const UsersPage = () => {
               Save Changes
             </Button>
           </Modal.Footer>
+        </Form>
+      </Modal>
+      <Modal show={Boolean(passwordUser)} onHide={passwordSaving ? undefined : closePasswordModal} centered>
+        <Form onSubmit={resetPassword}>
+          <Modal.Header closeButton={!passwordSaving}><Modal.Title>Reset password</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p className="text-muted">Set a new password for <strong>{passwordUser?.name}</strong>. Existing sessions will be signed out. Share the password securely.</p>
+            {passwordError && <Alert variant="danger" role="alert">{passwordError}</Alert>}
+            <Form.Group className="mb-3" controlId="admin-new-password"><Form.Label>New password</Form.Label><Form.Control type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><Form.Text className="text-muted">Use 8 to 128 characters.</Form.Text></Form.Group>
+            <Form.Group controlId="admin-confirm-password"><Form.Label>Confirm password</Form.Label><Form.Control type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></Form.Group>
+          </Modal.Body>
+          <Modal.Footer><Button variant="outline-secondary" type="button" onClick={closePasswordModal} disabled={passwordSaving}>Cancel</Button><Button type="submit" disabled={passwordSaving}>{passwordSaving ? 'Saving…' : 'Change password'}</Button></Modal.Footer>
         </Form>
       </Modal>
     </>

@@ -2,6 +2,7 @@ import { lazy } from 'react'
 import { Navigate, type RouteProps } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import type { UserType } from '@/types/auth'
+import { dashboardPath } from '@/helpers/dashboardPath'
 
 // Dashboard Routes
 const Analytics = lazy(() => import('@/app/(admin)/dashboard/analytics/page'))
@@ -15,6 +16,10 @@ const CreateTask = lazy(() => import('@/app/(admin)/tasks/create/page'))
 const TaskDetail = lazy(() => import('@/app/(admin)/tasks/[taskId]/page'))
 const UpdateTask = lazy(() => import('@/app/(admin)/tasks/[taskId]/edit/page'))
 const ProjectConfiguration = lazy(() => import('@/app/(admin)/projects/page'))
+const ProjectList = lazy(() => import('@/app/(admin)/projects/list/page'))
+const CreateProject = lazy(() => import('@/app/(admin)/projects/create/page'))
+const CreateMilestone = lazy(() => import('@/app/(admin)/projects/milestones/create/page'))
+const Departments = lazy(() => import('@/app/(admin)/departments/page'))
 
 // Apps Routes
 const EcommerceProducts = lazy(() => import('@/app/(admin)/ecommerce/products/page'))
@@ -142,11 +147,19 @@ const ResetPassword2 = lazy(() => import('@/app/(other)/auth/reset-pass-2/page')
 const LockScreen = lazy(() => import('@/app/(other)/auth/lock-screen/page'))
 const LockScreen2 = lazy(() => import('@/app/(other)/auth/lock-screen-2/page'))
 
-const dashboardPath = (role?: string) => (role === 'admin' ? '/dashboard' : '/dashboard/sales')
-
 const DashboardRedirect = () => {
   const role = useAuthStore((state) => state.user?.role)
   return <Navigate to={dashboardPath(role)} replace />
+}
+
+const CreateProjectRoute = () => {
+  const role = useAuthStore((state) => state.user?.role)
+  return role === 'admin' ? <Navigate to={dashboardPath(role)} replace /> : <CreateProject />
+}
+
+const PersonalDashboard = () => {
+  const role = useAuthStore((state) => state.user?.role)
+  return ['admin', 'director', 'manager'].includes(role || '') ? <Navigate to={dashboardPath(role)} replace /> : <Sales />
 }
 
 export type RoutesProps = {
@@ -194,9 +207,21 @@ const generalRoutes: RoutesProps[] = [
     roles: ['admin'],
   },
   {
-    path: '/dashboard/sales',
-    name: 'Sales',
+    path: '/dashboard/director',
+    name: 'Director Dashboard',
     element: <Sales />,
+    roles: ['director'],
+  },
+  {
+    path: '/dashboard/manager',
+    name: 'Manager Dashboard',
+    element: <Sales />,
+    roles: ['manager'],
+  },
+  {
+    path: '/dashboard/sales',
+    name: 'Personal Dashboard',
+    element: <PersonalDashboard />,
   },
   {
     path: '/users',
@@ -248,8 +273,28 @@ const generalRoutes: RoutesProps[] = [
   },
   {
     path: '/projects',
-    name: 'Project Configuration',
+    name: 'Project Tracking',
+    element: <ProjectList />,
+  },
+  {
+    path: '/projects/:projectId',
+    name: 'Project Details',
     element: <ProjectConfiguration />,
+  },
+  {
+    path: '/projects/milestones/create',
+    name: 'Add Milestone',
+    element: <CreateMilestone />,
+  },
+  {
+    path: '/projects/create',
+    name: 'Create Project',
+    element: <CreateProjectRoute />,
+  },
+  {
+    path: '/departments',
+    name: 'Departments',
+    element: <Departments />,
     roles: ['admin'],
   },
   {

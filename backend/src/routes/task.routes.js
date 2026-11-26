@@ -5,11 +5,14 @@ import {
   delegateTask,
   deleteTask,
   getTask,
+  getMyCompletionSummary,
+  getProjectTaskSummary,
   listArchivedTasks,
   listReviewQueue,
   listTaskLeaderboard,
   listTaskAudit,
   listTaskAssignees,
+  listTaskParticipants,
   listTaskChildren,
   listTasks,
   updateTask,
@@ -18,16 +21,19 @@ import {
   submitTaskForReview,
 } from '../controllers/task.controller.js';
 import { asyncHandler } from '../middleware/async-handler.js';
-import { authenticate } from '../middleware/auth.middleware.js';
+import { authenticate, authorizeRoles } from '../middleware/auth.middleware.js';
 
 export const taskRouter = Router();
 
 taskRouter.use(asyncHandler(authenticate));
 taskRouter.get('/', asyncHandler(listTasks));
 taskRouter.get('/assignees', asyncHandler(listTaskAssignees));
+taskRouter.get('/participants', asyncHandler(listTaskParticipants));
 taskRouter.get('/reviews', asyncHandler(listReviewQueue));
 taskRouter.get('/leaderboard', asyncHandler(listTaskLeaderboard));
 taskRouter.get('/archived', asyncHandler(listArchivedTasks));
+taskRouter.get('/my-completion-summary', authorizeRoles('manager'), asyncHandler(getMyCompletionSummary));
+taskRouter.get('/project/:projectId/summary', asyncHandler(getProjectTaskSummary));
 taskRouter.post('/', asyncHandler(createTask));
 taskRouter.get('/:id/children', asyncHandler(listTaskChildren));
 taskRouter.post('/:id/delegations', asyncHandler(delegateTask));

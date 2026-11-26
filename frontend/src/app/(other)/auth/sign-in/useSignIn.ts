@@ -5,8 +5,7 @@ import * as yup from 'yup'
 
 import { useNotificationContext } from '@/context/useNotificationContext'
 import { useAuthStore } from '@/store/authStore'
-
-const dashboardPath = (role?: string) => (role === 'admin' ? '/dashboard' : '/dashboard/sales')
+import { dashboardPath } from '@/helpers/dashboardPath'
 
 const useSignIn = () => {
   const navigate = useNavigate()

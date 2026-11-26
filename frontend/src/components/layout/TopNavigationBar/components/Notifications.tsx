@@ -8,6 +8,7 @@ import SimplebarReactClient from '@/components/wrappers/SimplebarReactClient'
 import { apiFetch } from '@/helpers/api'
 import { dispatchNotificationsRead, subscribeToNotificationsRead } from '@/helpers/notificationEvents'
 import { useAuthStore } from '@/store/authStore'
+import { useNotificationStore } from '@/store/notificationStore'
 
 type AppNotification = {
   _id: string
@@ -45,6 +46,7 @@ const NotificationItem = ({ notification, onOpen }: { notification: AppNotificat
 const Notifications = () => {
   const navigate = useNavigate()
   const token = useAuthStore((state) => state.token)
+  const unreadCount = useNotificationStore((state) => state.unreadCount)
   const [notificationList, setNotificationList] = useState<AppNotification[]>([])
 
   const load = async () => {
@@ -94,12 +96,11 @@ const Notifications = () => {
 
   return (
     <Dropdown className="topbar-item" align={'end'}>
-      <DropdownToggle as="button" onClick={() => load().catch(() => setNotificationList([]))} className="content-none topbar-button position-relative" aria-haspopup="true">
+      <DropdownToggle as="button" onClick={() => load().catch(() => setNotificationList([]))} className="content-none topbar-button position-relative" aria-haspopup="true" aria-label={`Notifications, ${unreadCount} unread`}>
         <IconifyIcon icon="iconamoon:notification-duotone" className="fs-24 align-middle" />
-        {notificationList.length > 0 && (
+        {unreadCount > 0 && (
           <span className="position-absolute topbar-badge fs-10 translate-middle badge bg-danger rounded-pill">
-            {notificationList.length}
-            <span className="visually-hidden">unread messages</span>
+            {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}
       </DropdownToggle>

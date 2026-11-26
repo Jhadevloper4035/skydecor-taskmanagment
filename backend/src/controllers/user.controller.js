@@ -7,6 +7,8 @@ import { env } from '../config/env.js';
 import { Role } from '../models/role.model.js';
 import { recordAudit } from '../services/audit.service.js';
 import mongoose from 'mongoose';
+import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
+import { revokeAllSessions } from '../services/auth-session.service.js';
 
 const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
@@ -330,6 +332,7 @@ export async function getUser(req, res) {
   return res.json({ data: user });
 }
 export async function updateUser(req, res) {
+  if (req.body?.password !== undefined) return res.status(400).json({ error: { message: 'Use the administrator password action to change passwords' } });
   const update = allowedUserUpdate(stripPassword(req.body));
   if (typeof update.role === 'string') update.role = update.role.trim().toLowerCase();
   if (update.role === 'superadmin') {
@@ -417,9 +420,8 @@ export async function updateUser(req, res) {
     return res.status(400).json({ error: { message: managerChangeError } });
   }
 
-  if (req.body.password) {
-    update.passwordHash = await hashPassword(req.body.password);
-  }
+  const lockingAccount = update.status !== undefined && update.status !== 'active' && currentUser.status !== update.status;
+  if (lockingAccount) update.sessionVersion = randomUUID();
 
   const user = await User.findByIdAndUpdate(req.params.id, update, {
     returnDocument: 'after',
@@ -430,5 +432,29 @@ export async function updateUser(req, res) {
     return res.status(404).json({ error: { message: 'User not found' } });
   }
 
+  if (lockingAccount) {
+    await revokeAllSessions(user._id);
+    await PasswordResetOtp.deleteMany({ user: user._id });
+    await recordAudit('user', user._id, 'account-locked', req.user._id, 'Account access disabled');
+  }
+
   return res.json({ data: user });
+}
+
+export async function resetUserPassword(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can reset user passwords' } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid user ID' } });
+  const password = req.body?.password;
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: { message: 'Password must be 8 to 128 characters' } });
+  }
+  const user = await User.findById(req.params.id);
+  if (!user) return res.status(404).json({ error: { message: 'User not found' } });
+  const passwordHash = await hashPassword(password);
+  await PasswordResetOtp.deleteMany({ user: user._id });
+  const updated = await User.findByIdAndUpdate(user._id, { passwordHash, passwordChangedAt: new Date(), sessionVersion: randomUUID() }, { returnDocument: 'after' });
+  if (!updated) return res.status(404).json({ error: { message: 'User not found' } });
+  await revokeAllSessions(user._id);
+  await recordAudit('user', user._id, 'admin-password-reset', req.user._id, 'Password reset by administrator');
+  return res.json({ data: { message: 'Password changed and existing sessions revoked' } });
 }
