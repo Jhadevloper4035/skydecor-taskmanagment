@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { monitorNotifications, retryFailedEmail } from '../src/controllers/notification.controller.js';
+import { Notification } from '../src/models/notification.model.js';
+import { User } from '../src/models/user.model.js';
+import { AuditLog } from '../src/models/audit-log.model.js';
+import { env } from '../src/config/env.js';
+
+const originals = { find: Notification.find, count: Notification.countDocuments, aggregate: Notification.aggregate, findOne: Notification.findOne, update: Notification.findOneAndUpdate, exists: User.exists, audit: AuditLog.create, emailEnabled: env.email.enabled };
+afterEach(() => { Notification.find = originals.find; Notification.countDocuments = originals.count; Notification.aggregate = originals.aggregate; Notification.findOne = originals.findOne; Notification.findOneAndUpdate = originals.update; User.exists = originals.exists; AuditLog.create = originals.audit; env.email.enabled = originals.emailEnabled; });
+function response() { return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } }; }
+const id = '507f1f77bcf86cd799439011';
+
+test('monitor and retry deny non-admin users', async () => {
+  for (const action of [monitorNotifications, retryFailedEmail]) {
+    const res = response();
+    await action({ user: { role: 'sales' }, query: {}, params: { id } }, res);
+    assert.equal(res.statusCode, 403);
+  }
+});
+
+test('monitor rejects invalid filters before querying', async () => {
+  const res = response();
+  await monitorNotifications({ user: { role: 'admin' }, query: { channel: 'sms' } }, res);
+  assert.equal(res.statusCode, 400);
+});
+
+test('monitor applies channel and status filters and paginates', async () => {
+  let query;
+  let skipped;
+  Notification.find = (filter) => { query = filter; return { select() { return this; }, populate() { return this; }, sort() { return this; }, skip(value) { skipped = value; return this; }, limit() { return this; }, lean: async () => [] }; };
+  Notification.countDocuments = async () => 30;
+  Notification.aggregate = async () => [];
+  const res = response();
+  await monitorNotifications({ user: { role: 'admin' }, query: { channel: 'email', status: 'failed', page: '2' } }, res);
+  assert.deepEqual(query, { channel: 'email', status: 'failed' });
+  assert.equal(skipped, 25);
+  assert.equal(res.body.data.total, 30);
+});
+
+test('retry requires configured SMTP', async () => {
+  env.email.enabled = false;
+  const res = response();
+  await retryFailedEmail({ user: { role: 'admin', _id: id }, params: { id } }, res);
+  assert.equal(res.statusCode, 503);
+});
+
+test('manual retry queues only a failed email for an active recipient', async () => {
+  env.email.enabled = true;
+  let updateFilter;
+  let updateValues;
+  Notification.findOne = () => ({ select: async () => ({ _id: id, user: id }) });
+  User.exists = async () => true;
+  AuditLog.create = async () => ({});
+  Notification.findOneAndUpdate = async (filter, update) => { updateFilter = filter; updateValues = update; return { _id: id }; };
+  const res = response();
+  await retryFailedEmail({ user: { role: 'admin', _id: id }, params: { id } }, res);
+  assert.deepEqual(updateFilter, { _id: id, channel: 'email', status: 'failed' });
+  assert.equal(updateValues.$set.status, 'pending');
+  assert.equal(updateValues.$set.deliveryAttempts, 0);
+  assert.equal(res.body.data.message, 'Email queued for retry');
+});
+
+test('manual retry refuses inactive recipients and emails no longer failed', async () => {
+  env.email.enabled = true;
+  Notification.findOne = () => ({ select: async () => ({ _id: id, user: id }) });
+  User.exists = async () => null;
+  const inactive = response();
+  await retryFailedEmail({ user: { role: 'admin', _id: id }, params: { id } }, inactive);
+  assert.equal(inactive.statusCode, 409);
+  Notification.findOne = () => ({ select: async () => null });
+  const sent = response();
+  await retryFailedEmail({ user: { role: 'admin', _id: id }, params: { id } }, sent);
+  assert.equal(sent.statusCode, 409);
+});

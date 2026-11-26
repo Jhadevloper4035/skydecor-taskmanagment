@@ -70,6 +70,7 @@ const UsersPage = () => {
   const [editForm, setEditForm] = useState(emptyEditForm)
   const [visiblePassword, setVisiblePassword] = useState(false)
   const [message, setMessage] = useState('')
+  const [sendingWelcome, setSendingWelcome] = useState('')
   const [error, setError] = useState('')
   const [departments, setDepartments] = useState<Department[]>([])
   const [departmentFilter, setDepartmentFilter] = useState('')
@@ -167,6 +168,21 @@ const UsersPage = () => {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to update user')
       return false
+    }
+  }
+
+  const sendWelcomeEmail = async (item: UserType) => {
+    if (!window.confirm(`Queue a welcome email for ${item.name} at ${item.email}? It will include instructions to set or change their password.`)) return
+    setError('')
+    setMessage('')
+    setSendingWelcome(item._id)
+    try {
+      await apiFetch(`/users/${item._id}/welcome-email`, { method: 'POST', token })
+      setMessage(`Welcome email queued for ${item.name}; sending has started. Refresh Notification Monitor to check its status.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to queue welcome email')
+    } finally {
+      setSendingWelcome('')
     }
   }
 
@@ -390,6 +406,7 @@ const UsersPage = () => {
                     </td>
                     <td className="text-end">
                       <div className="d-inline-flex align-items-center justify-content-end gap-2 text-nowrap">
+                        {isAdmin && <Button size="sm" variant="outline-primary" type="button" disabled={item.status !== 'active' || !item.email || !!sendingWelcome} onClick={() => sendWelcomeEmail(item)} title={item.status !== 'active' ? 'Only active users can receive welcome emails' : 'Send welcome email'}><IconifyIcon icon="bx:envelope" className="me-1" />{sendingWelcome === item._id ? 'Queuing…' : 'Welcome email'}</Button>}
                         {isAdmin && ['manager', 'team-lead'].includes(item.role) && (
                           <Link to={`/users/managers/${item._id}`} className="btn btn-sm btn-outline-secondary">
                             View Team

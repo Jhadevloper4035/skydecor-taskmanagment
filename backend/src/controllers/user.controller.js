@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { Role } from '../models/role.model.js';
 import { recordAudit } from '../services/audit.service.js';
+import mongoose from 'mongoose';
 
 const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
@@ -274,6 +275,19 @@ export async function sendAccountEmails(req, res) {
     } catch { failed++; }
   }
   return res.json({ data: { queued, failed } });
+}
+
+export async function sendUserWelcomeEmail(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can send welcome emails' } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid user ID' } });
+  if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
+  const user = await User.findById(req.params.id);
+  if (!user) return res.status(404).json({ error: { message: 'User not found' } });
+  if (user.status !== 'active' || !user.email) return res.status(409).json({ error: { message: 'Welcome emails can only be sent to active users with an email address' } });
+  await recordAudit('user', user._id, 'welcome-email-requested', req.user._id, 'Welcome email queued by administrator');
+  const queued = await queueWelcomeEmail(user, user.manager, undefined, { idempotencyKey: `user-welcome-resend:${randomUUID()}` });
+  if (!queued) return res.status(503).json({ error: { message: 'Unable to queue welcome email' } });
+  return res.status(202).json({ data: { message: 'Welcome email queued' } });
 }
 
 export async function listUsers(req, res) {

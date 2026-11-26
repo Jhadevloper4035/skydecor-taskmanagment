@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import mongoose from 'mongoose';
+import { existsSync } from 'node:fs';
 import { Notification } from '../src/models/notification.model.js';
 import { User } from '../src/models/user.model.js';
-import { buildWelcomeEmail, retryEmailNotifications, sendEmailNotifications } from '../src/services/notification.service.js';
+import { buildWelcomeEmail, retryEmailNotifications, sendEmailNotifications, sendPasswordResetOtp } from '../src/services/notification.service.js';
 
 const originalUserFind = User.find;
 const originalNotificationFind = Notification.find;
@@ -59,15 +60,54 @@ test('welcome email includes account details without exposing a password', () =>
     name: 'Asha <Khan>',
     email: 'asha@example.com',
     role: 'team-lead',
+    phone: '12345',
+    designation: 'Lead <Sales>',
+    timezone: 'Asia/Kolkata',
     reportingPerson: { name: 'Rohan Mehta', email: 'rohan@example.com', role: 'manager' },
     passwordSetupUrl: 'https://portal.skydecor.test/auth/reset-pass?email=asha%40example.com',
   });
 
   assert.match(email.html, /Asha &lt;Khan&gt;/);
   assert.match(email.html, /Rohan Mehta \(Manager\)/);
+  assert.match(email.html, /Lead &lt;Sales&gt;/);
+  assert.match(email.html, /12345/);
+  assert.match(email.html, /Asia\/Kolkata/);
   assert.match(email.html, /Set or change password/);
+  assert.match(email.html, /src="cid:skydecor-welcome-logo"/);
+  assert.equal(email.attachments[0].cid, 'skydecor-welcome-logo');
+  assert.ok(existsSync(email.attachments[0].path));
   assert.match(email.text, /Your password is never sent by email/);
   assert.doesNotMatch(email.html, /secret-password/);
+});
+
+test('welcome email delivery includes its embedded logo attachment', async () => {
+  let message;
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({ modifiedCount: 0 });
+  Notification.find = () => ({ sort() { return this; }, limit() { return this; }, lean: async () => [{ _id: 'delivery-1', user: 'user-1' }] });
+  User.find = () => ({ select: async () => [{ _id: 'user-1', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async () => ({ _id: 'delivery-1', title: 'Welcome', metadata: { template: 'welcome', name: 'Person', role: 'sales' }, deliveryAttempts: 1 });
+  Notification.updateOne = async () => ({});
+  await retryEmailNotifications({ sendMail: async (value) => { message = value; } });
+  assert.equal(message.attachments[0].cid, 'skydecor-welcome-logo');
+  assert.ok(existsSync(message.attachments[0].path));
+  assert.match(message.html, /cid:skydecor-welcome-logo/);
+});
+
+test('password reset email includes a selectable code and embedded logo', async () => {
+  let message;
+  const sent = await sendPasswordResetOtp('person@example.com', '123456', { sendMail: async (value) => { message = value; } });
+  assert.equal(sent, true);
+  assert.match(message.text, /123456/);
+  assert.match(message.html, />123456<\/span>/);
+  assert.match(message.html, /src="cid:skydecor-welcome-logo"/);
+  assert.equal(message.attachments[0].cid, 'skydecor-welcome-logo');
+  assert.ok(existsSync(message.attachments[0].path));
+  assert.match(message.html, /10 minutes/);
+});
+
+test('password reset email reports SMTP failure', async () => {
+  assert.equal(await sendPasswordResetOtp('person@example.com', '123456', { sendMail: async () => { throw new Error('SMTP failed'); } }), false);
 });
 
 test('failed SMTP send is retained for a later retry without recording an SMTP error message', async () => {

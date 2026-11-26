@@ -1,5 +1,9 @@
 import { Notification } from '../models/notification.model.js';
 import { Task } from '../models/task.model.js';
+import mongoose from 'mongoose';
+import { User } from '../models/user.model.js';
+import { env } from '../config/env.js';
+import { recordAudit } from '../services/audit.service.js';
 
 const UNREAD_STATUSES = ['sent', 'delivered'];
 const ADMIN_ROLES = ['admin'];
@@ -98,4 +102,42 @@ export async function listFailedEmailNotifications(req, res) {
     .limit(100)
     .lean();
   return res.json({ data: notifications });
+}
+
+export async function monitorNotifications(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  const { channel = 'all', status = 'all', page = '1' } = req.query;
+  const channels = ['all', 'email', 'in-app'];
+  const statuses = ['all', 'pending', 'processing', 'sent', 'delivered', 'read', 'failed', 'cancelled'];
+  if (!channels.includes(channel) || !statuses.includes(status) || typeof page !== 'string' || !/^[1-9]\d{0,5}$/.test(page)) {
+    return res.status(400).json({ error: { message: 'Invalid filters or page' } });
+  }
+  const filter = { channel: channel === 'all' ? { $in: ['email', 'in-app'] } : channel };
+  if (status !== 'all') filter.status = status;
+  const limit = 25;
+  const [items, total, groups] = await Promise.all([
+    Notification.find(filter).select('user channel title status createdAt sentAt failedAt nextAttemptAt deliveryAttempts failureCode')
+      .populate('user', 'name email status').sort({ createdAt: -1, _id: -1 }).skip((Number(page) - 1) * limit).limit(limit).lean(),
+    Notification.countDocuments(filter),
+    Notification.aggregate([{ $match: { channel: { $in: ['email', 'in-app'] } } }, { $group: { _id: { channel: '$channel', status: '$status' }, count: { $sum: 1 } } }]),
+  ]);
+  return res.json({ data: { items, total, page: Number(page), limit, counts: groups, emailConfigured: env.email.enabled } });
+}
+
+export async function retryFailedEmail(req, res) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid notification ID' } });
+  if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
+  const notification = await Notification.findOne({ _id: req.params.id, channel: 'email', status: 'failed' }).select('user');
+  if (!notification) return res.status(409).json({ error: { message: 'Only failed emails can be retried' } });
+  const recipient = await User.exists({ _id: notification.user, status: 'active', email: { $type: 'string', $ne: '' } });
+  if (!recipient) return res.status(409).json({ error: { message: 'The recipient is inactive or has no email address' } });
+  await recordAudit('notification', notification._id, 'email-retry-requested', req.user._id, 'Manual retry requested');
+  const updated = await Notification.findOneAndUpdate(
+    { _id: notification._id, channel: 'email', status: 'failed' },
+    { $set: { status: 'pending', deliveryAttempts: 0 }, $unset: { nextAttemptAt: 1, failureCode: 1, failedAt: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) return res.status(409).json({ error: { message: 'This email is no longer available for retry' } });
+  return res.json({ data: { message: 'Email queued for retry' } });
 }

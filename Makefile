@@ -1,13 +1,13 @@
-.PHONY: dev dev-build dev-down dev-logs prod prod-down prod-logs backend-install frontend-install
+.PHONY: dev-up dev-build dev-down dev-logs prod prod-down prod-logs backend-install frontend-install
 
 dev-up:
-	docker compose up -d 
+	docker compose -f docker-compose.yml up -d --build
 
 dev-build:
 	docker compose up --build
 
 dev-down:
-	docker compose down
+	docker compose -f docker-compose.yml down --rmi all
 
 dev-logs:
 	docker compose logs -f

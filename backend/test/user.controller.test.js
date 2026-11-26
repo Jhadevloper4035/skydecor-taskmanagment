@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { after, afterEach, before, test } from 'node:test';
 import { createUser, getUser, listHierarchyUsers, listUsers, updateUser } from '../src/controllers/user.controller.js';
 import { User } from '../src/models/user.model.js';
+import { env } from '../src/config/env.js';
+
+const originalEmailEnabled = env.email.enabled;
+before(() => { env.email.enabled = false; });
+after(() => { env.email.enabled = originalEmailEnabled; });
 
 const originalExists = User.exists;
 const originalFind = User.find;

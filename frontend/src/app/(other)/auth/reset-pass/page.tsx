@@ -12,16 +12,16 @@ const ResetPassword = () => {
     <>
       <PageMetaData title="Reset Password" />
 
-      <Card className="auth-card">
+      <Card className="auth-card reset-password-card">
         <CardBody className="p-0">
           <Row className="align-items-center g-0">
             <Col lg={6} className="d-none d-lg-inline-block border-end">
               <div className="auth-page-sidebar">
-                <img src={signInImg} width={521} height={521} alt="auth" className="img-fluid" />
+                <img src={signInImg} width={521} height={521} alt="" className="img-fluid" />
               </div>
             </Col>
-            <Col lg={6}>
-              <div className="p-4">
+            <Col lg={6} className="auth-form-panel">
+              <div className="p-4 reset-password-content">
                 <LogoBox
                   textLogo={{
                     height: 24,
@@ -37,6 +37,9 @@ const ResetPassword = () => {
                 <Row className="justify-content-center">
                   <Col xs={12} md={8}>
                     <ResetPassForm />
+                    <div className="text-center mt-3">
+                      <Link to="/auth/sign-in">Back to sign in</Link>
+                    </div>
                   </Col>
                 </Row>
               </div>
@@ -44,12 +47,6 @@ const ResetPassword = () => {
           </Row>
         </CardBody>
       </Card>
-      <p className="text-white mb-0 text-center">
-        Back to
-        <Link to="/auth/sign-in" className="text-white fw-bold ms-1">
-          Sign In
-        </Link>
-      </p>
     </>
   )
 }

@@ -28,6 +28,13 @@ export const MENU_ITEMS: MenuItemType[] = [
     url: '/notifications',
   },
   {
+    key: 'notification-monitor',
+    icon: 'iconamoon:shield-check-duotone',
+    label: 'Notification Monitor',
+    url: '/notifications/monitor',
+    roles: ['admin'],
+  },
+  {
     key: 'tasks-leaderboard',
     icon: 'bx:award',
     label: 'Leaderboard',

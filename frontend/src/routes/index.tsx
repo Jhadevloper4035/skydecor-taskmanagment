@@ -36,6 +36,7 @@ const Invoices = lazy(() => import('@/app/(admin)/invoices/page'))
 const InvoiceDetails = lazy(() => import('@/app/(admin)/invoices/[invoiceId]/page'))
 const Todo = lazy(() => import('@/app/(admin)/apps/todo/page'))
 const NotificationsPage = lazy(() => import('@/app/(admin)/notifications/page'))
+const NotificationMonitor = lazy(() => import('@/app/(admin)/notifications/monitor/page'))
 const MyMeetings = lazy(() => import('@/app/(admin)/meetings/page'))
 const TeamReports = lazy(() => import('@/app/(admin)/reports/teams/page'))
 const TaskLeaderboard = lazy(() => import('@/app/(admin)/tasks/leaderboard/page'))
@@ -440,6 +441,7 @@ const appsRoutes: RoutesProps[] = [
     path: '/notifications',
     element: <NotificationsPage />,
   },
+  { name: 'Notification Monitor', path: '/notifications/monitor', element: <NotificationMonitor />, roles: ['admin'] },
   {
     name: 'My Meetings',
     path: '/meetings',

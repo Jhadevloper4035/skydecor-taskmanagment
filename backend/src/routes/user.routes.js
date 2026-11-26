@@ -3,6 +3,7 @@ import {
   createUser,
   bulkCreateUsers,
   sendAccountEmails,
+  sendUserWelcomeEmail,
   getUser,
   listHierarchyUsers,
   listUsers,
@@ -22,5 +23,6 @@ userRouter.get('/hierarchy', asyncHandler(authenticate), authorizeRoles('admin',
 userRouter.post('/', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(createUser));
 userRouter.post('/bulk', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(rateLimit({ scope: 'bulk-users', limit: 10, windowMs: 60 * 60 * 1000 })), asyncHandler(bulkCreateUsers));
 userRouter.post('/account-emails', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(rateLimit({ scope: 'account-emails', limit: 3, windowMs: 60 * 60 * 1000 })), asyncHandler(sendAccountEmails));
+userRouter.post('/:id/welcome-email', asyncHandler(authenticate), authorizeRoles('admin'), asyncHandler(rateLimit({ scope: 'welcome-email', limit: 30, windowMs: 60 * 60 * 1000 })), asyncHandler(sendUserWelcomeEmail));
 userRouter.get('/:id', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager'), asyncHandler(getUser));
 userRouter.patch('/:id', asyncHandler(authenticate), authorizeRoles('admin', 'director', 'manager'), asyncHandler(updateUser));
