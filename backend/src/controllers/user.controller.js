@@ -215,6 +215,7 @@ export async function createUser(req, res) {
 
 export async function bulkCreateUsers(req, res) {
   if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can create users' } });
+  if (env.isProduction) return res.status(404).json({ error: { message: 'Not found' } });
   const rows = req.body?.users;
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) {
     return res.status(400).json({ error: { message: 'Provide between 1 and 100 users' } });

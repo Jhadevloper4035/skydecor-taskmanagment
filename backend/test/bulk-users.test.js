@@ -5,6 +5,7 @@ import { User } from '../src/models/user.model.js';
 import { Role } from '../src/models/role.model.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { verifyPassword } from '../src/services/password.service.js';
+import { env } from '../src/config/env.js';
 
 const originals = { exists: User.exists, create: User.create, findOne: User.findOne, count: User.countDocuments, roleExists: Role.exists, auditCreate: AuditLog.create };
 afterEach(() => { User.exists = originals.exists; User.create = originals.create; User.findOne = originals.findOne; User.countDocuments = originals.count; Role.exists = originals.roleExists; AuditLog.create = originals.auditCreate; });
@@ -15,6 +16,18 @@ test('bulk operations reject non-admin users', async () => {
     const res = response();
     await handler({ user: { role: 'sales' }, body: {} }, res);
     assert.equal(res.statusCode, 403);
+  }
+});
+
+test('bulk user creation is unavailable in production', async () => {
+  const previous = env.isProduction;
+  env.isProduction = true;
+  try {
+    const res = response();
+    await bulkCreateUsers({ user: { role: 'admin' }, body: { users: [{ name: 'Person' }] } }, res);
+    assert.equal(res.statusCode, 404);
+  } finally {
+    env.isProduction = previous;
   }
 });
 

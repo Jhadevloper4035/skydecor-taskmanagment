@@ -51,6 +51,8 @@ Admins can queue a welcome email for an active user from the Users page or via `
 
 New users receive an unknown random credential and choose their own password through the welcome email's verification flow. Passwords supplied to user creation are ignored. The creation response reports whether the welcome email was queued; if it was not, configure SMTP and activate the user as needed, then resend the welcome email from Users.
 
+Bulk user creation is available in development only; the production API rejects bulk creation requests.
+
 For Hostinger Email, set `SMTP_HOST=smtp.hostinger.com`, `SMTP_PORT=465` and `SMTP_SECURE=true`. Set `SMTP_USER` to the complete mailbox address, `SMTP_PASS` to its mailbox password, and `SMTP_FROM` to that same address (optionally with a display name). Add these to the production environment file on Lightsail and recreate the backend container to apply them. Leave all SMTP identity settings unset until the mailbox details are ready.
 
 ## Password reset

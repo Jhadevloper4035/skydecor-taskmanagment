@@ -171,7 +171,7 @@ const generalRoutes: RoutesProps[] = [
     roles: ['admin'],
   },
   { path: '/users/:userId/edit', name: 'Edit User', element: <CreateUser />, roles: ['admin'] },
-  { path: '/users/bulk', name: 'Bulk Users', element: <BulkUsers />, roles: ['admin'] },
+  { path: '/users/bulk', name: 'Bulk Users', element: import.meta.env.MODE === 'production' ? <Navigate to="/users" replace /> : <BulkUsers />, roles: ['admin'] },
   { path: '/users/superadmin', name: 'Users', element: <Navigate to="/users" replace />, roles: ['admin'] },
   {
     name: 'Change Password',
