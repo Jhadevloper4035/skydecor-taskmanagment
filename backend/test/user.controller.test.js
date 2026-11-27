@@ -22,6 +22,7 @@ const originalFindOne = User.findOne;
 const originalCountDocuments = User.countDocuments;
 const originalDepartmentExists = Department.exists;
 const originalAuditCreate = AuditLog.create;
+const originalCreateIndex = User.collection.createIndex;
 
 function res() {
   return {
@@ -60,6 +61,47 @@ afterEach(() => {
   User.countDocuments = originalCountDocuments;
   Department.exists = originalDepartmentExists;
   AuditLog.create = originalAuditCreate;
+  User.collection.createIndex = originalCreateIndex;
+});
+
+test('superadmin can create an admin only if one does not already exist', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  User.exists = async () => null;
+  User.collection.createIndex = async (_keys, options) => assert.deepEqual(options.partialFilterExpression, { role: 'admin' });
+  AuditLog.create = async () => ({});
+  User.create = async (data) => ({ _id: new mongoose.Types.ObjectId(), ...data });
+  const request = { user: { _id: actor, role: 'superadmin' }, body: { name: 'Admin', email: 'admin@example.com', phone: '123456', role: 'admin', status: 'active' } };
+  const created = res();
+  await createUser(request, created);
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.body.data.role, 'admin');
+  User.exists = async () => ({ _id: new mongoose.Types.ObjectId() });
+  const duplicate = res();
+  await createUser(request, duplicate);
+  assert.equal(duplicate.statusCode, 400);
+});
+
+test('superadmin can create directors and assign departments to other users', async () => {
+  const department = String(new mongoose.Types.ObjectId());
+  Department.exists = async () => true;
+  AuditLog.create = async () => ({});
+  User.create = async (data) => ({ _id: new mongoose.Types.ObjectId(), ...data });
+  const request = { user: { _id: new mongoose.Types.ObjectId(), role: 'superadmin' }, body: { name: 'Person', email: 'person@example.com', phone: '123456', role: 'sales', department } };
+  const member = res();
+  await createUser(request, member);
+  assert.equal(member.statusCode, 201);
+  assert.equal(member.body.data.department, department);
+  const director = res();
+  await createUser({ ...request, body: { ...request.body, role: 'director', department: null } }, director);
+  assert.equal(director.statusCode, 201);
+  const reportingId = new mongoose.Types.ObjectId();
+  User.findOne = async () => ({ _id: reportingId });
+  User.countDocuments = async () => 0;
+  for (const role of ['manager', 'team-lead', 'sales']) {
+    const result = res();
+    await createUser({ ...request, body: { ...request.body, role, manager: String(reportingId) } }, result);
+    assert.equal(result.statusCode, 201, role);
+  }
 });
 
 test('only admins can assign or clear an active department', async () => {
@@ -105,6 +147,25 @@ test('user creation validates department assignment before creating an account',
   const denied = res();
   await createUser({ user: { role: 'manager' }, body: { ...body, department } }, denied);
   assert.equal(denied.statusCode, 403);
+});
+
+test('directors cannot be assigned a department or promoted while retaining one', async () => {
+  const department = String(new mongoose.Types.ObjectId());
+  const actor = new mongoose.Types.ObjectId();
+  const userId = new mongoose.Types.ObjectId();
+  Department.exists = async () => true;
+  const create = res();
+  await createUser({ user: { _id: actor, role: 'admin' }, body: { name: 'Director', email: 'director@example.com', phone: '123456', role: 'director', department } }, create);
+  assert.equal(create.statusCode, 400);
+  User.findById = async () => ({ _id: userId, role: 'director', department: null, additionalDirectors: [], reportingTo: [] });
+  const assign = res();
+  await updateUser({ user: { _id: actor, role: 'admin' }, params: { id: String(userId) }, body: { department } }, assign);
+  assert.equal(assign.statusCode, 400);
+  User.findById = async () => ({ _id: userId, role: 'sales', department, additionalDirectors: [], reportingTo: [] });
+  const promote = res();
+  await updateUser({ user: { _id: actor, role: 'admin' }, params: { id: String(userId) }, body: { role: 'director' } }, promote);
+  assert.equal(promote.statusCode, 400);
+  assert.match(promote.body.error.message, /clear the department/i);
 });
 
 test('cannot create a second admin user', async () => {

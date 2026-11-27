@@ -66,7 +66,7 @@ test('project event remains pending after a queue failure and retries with the s
   let failEmail = true;
   const inAppKeys = [];
   const emailKeys = [];
-  Project.find = () => ({ select() { return this; }, limit() { return this; }, lean: async () => pending ? [{ _id: 'project-1', notificationOutbox: [event] }] : [] });
+  Project.find = () => ({ select() { return this; }, limit() { return this; }, lean: async () => pending ? [{ _id: 'project-1', status: 'active', owner: 'user-1', members: [], viewers: [], notificationOutbox: [event] }] : [] });
   Project.updateOne = async (_filter, update) => { assert.equal(update.$pull.notificationOutbox._id, 'event-1'); pending = false; };
   User.find = () => ({ select: async () => [{ _id: 'user-1', email: 'person@example.com' }] });
   Notification.updateOne = async (filter) => { inAppKeys.push(filter.idempotencyKey); };
@@ -76,13 +76,25 @@ test('project event remains pending after a queue failure and retries with the s
     return { status: 'pending' };
   };
 
-  await processProjectNotifications();
+  await assert.rejects(processProjectNotifications(), /could not all be queued/);
   assert.equal(pending, true);
   failEmail = false;
   await processProjectNotifications();
   assert.equal(pending, false);
   assert.deepEqual(inAppKeys, ['project-event:event-1:in-app:user-1', 'project-event:event-1:in-app:user-1']);
   assert.deepEqual(emailKeys, ['project-event:event-1:email:user-1', 'project-event:event-1:email:user-1']);
+});
+
+test('project events exclude people removed before the event is processed', async () => {
+  const event = { _id: 'event-2', recipients: ['owner', 'removed'], title: 'Project updated', body: 'Open project', metadata: { type: 'project.updated' } };
+  const recipients = [];
+  Project.find = () => ({ select() { return this; }, limit() { return this; }, lean: async () => [{ _id: 'project-1', status: 'active', owner: 'owner', members: [], viewers: [], notificationOutbox: [event] }] });
+  Project.updateOne = async () => ({});
+  User.find = () => ({ select: async () => [] });
+  Notification.updateOne = async (filter) => { recipients.push(filter.user); };
+
+  await processProjectNotifications();
+  assert.deepEqual(recipients, ['owner']);
 });
 
 test('milestone and task events queue each recipient once per channel and survive a partial failure', async () => {
@@ -108,7 +120,7 @@ test('milestone and task events queue each recipient once per channel and surviv
       return deliveries.get(filter.idempotencyKey);
     };
 
-    await processOtherNotifications();
+    await assert.rejects(processOtherNotifications(), /could not all be queued/);
     assert.deepEqual([...pending], ['milestone-event']);
     await processOtherNotifications();
     assert.equal(pending.size, 0);

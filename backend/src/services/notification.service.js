@@ -33,9 +33,9 @@ function mailTransporter() {
   return transporter;
 }
 
-export async function sendPasswordResetOtp(email, code, mailer = mailTransporter()) {
+export async function sendPasswordResetOtp(email, code, mailer = mailTransporter(), userId) {
   if (!mailer) return false;
-
+  let sent = false;
   try {
     await mailer.sendMail({
       from: env.email.from,
@@ -43,10 +43,15 @@ export async function sendPasswordResetOtp(email, code, mailer = mailTransporter
       subject: 'Your password reset code',
       ...buildPasswordResetEmail(code),
     });
-    return true;
-  } catch {
-    return false;
+    sent = true;
+  } catch { /* Record only a safe failure code, never the message or verification code. */ }
+  if (userId) {
+    try {
+      const now = new Date();
+      await Notification.create({ user: userId, channel: 'email', recipientEmail: email, title: 'Password reset verification', status: sent ? 'sent' : 'failed', deliveryAttempts: 1, lastAttemptAt: now, ...(sent ? { sentAt: now } : { failedAt: now, failureCode: 'SMTP_SEND_FAILED' }), metadata: { type: 'auth.password-reset' } });
+    } catch { console.error('Unable to record password reset email result'); }
   }
+  return sent;
 }
 
 function emailKey(idempotencyKey, userId) {
@@ -107,7 +112,7 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
       deliveryAttempts: { $lt: MAX_EMAIL_ATTEMPTS },
       $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
     },
-    { $set: { status: 'processing', lastAttemptAt: now }, $inc: { deliveryAttempts: 1 } },
+    { $set: { status: 'processing', lastAttemptAt: now, recipientEmail: user.email }, $inc: { deliveryAttempts: 1 } },
     { returnDocument: 'after' },
   );
   if (!claimed) return false;
@@ -120,7 +125,7 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
         return false;
       }
     }
-    if (claimed.metadata?.projectId && (String(claimed.metadata?.type || '').startsWith('project.meeting.') || claimed.metadata.type === 'meeting.reminder')) {
+    if (claimed.metadata?.projectId && (String(claimed.metadata?.type || '').startsWith('project.') || claimed.metadata.type === 'meeting.reminder')) {
       const project = await Project.exists({ _id: claimed.metadata.projectId, status: 'active', $or: [{ owner: user._id }, { members: user._id }, { viewers: user._id }] });
       if (!project) {
         await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
@@ -224,6 +229,7 @@ export async function retryEmailNotifications(mailer = mailTransporter(), now = 
   const deliveries = await Notification.find({
     channel: 'email',
     status: { $in: ['pending', 'failed'] },
+    'metadata.type': { $ne: 'auth.password-reset' },
     deliveryAttempts: { $lt: MAX_EMAIL_ATTEMPTS },
     failureCode: { $ne: 'RECIPIENT_UNAVAILABLE' },
     $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],

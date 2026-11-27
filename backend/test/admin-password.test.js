@@ -47,6 +47,22 @@ test('admin password reset validates input before any database write', async () 
   assert.equal(result.statusCode, 400);
 });
 
+test('admin cannot reset a superadmin password', async () => {
+  User.findById = async () => ({ _id: id, role: 'superadmin', status: 'active' });
+  User.findByIdAndUpdate = async () => { throw new Error('must not update'); };
+  const result = response();
+  await resetUserPassword({ user: { role: 'admin' }, params: { id: String(id) }, body: { password: 'valid-password' } }, result);
+  assert.equal(result.statusCode, 403);
+});
+
+test('admin cannot change a superadmin account', async () => {
+  User.findById = async () => ({ _id: id, role: 'superadmin', status: 'active' });
+  User.findByIdAndUpdate = async () => { throw new Error('must not update'); };
+  const result = response();
+  await updateUser({ user: { role: 'admin' }, params: { id: String(id) }, body: { status: 'inactive' } }, result);
+  assert.equal(result.statusCode, 403);
+});
+
 test('locking a user changes the session version and revokes their sessions', async () => {
   User.findById = async () => ({ _id: id, role: 'sales', status: 'active' });
   let update, revoked, audit;

@@ -94,7 +94,7 @@ export async function markNotificationsRead(req, res) {
   const result = await Notification.updateMany(
     markAll
       ? { user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES } }
-      : { _id: { $in: ids }, user: req.user._id },
+      : { _id: { $in: ids }, user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES } },
     { status: 'read', readAt: new Date() },
   );
 
@@ -113,17 +113,25 @@ export async function listFailedEmailNotifications(req, res) {
 
 export async function monitorNotifications(req, res) {
   if (!MONITOR_ROLES.includes(req.user?.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
-  const { channel = 'all', status = 'all', page = '1' } = req.query;
+  const { channel = 'all', status = 'all', page = '1', type = 'all', search = '' } = req.query;
   const channels = ['all', 'email', 'in-app'];
   const statuses = ['all', 'pending', 'processing', 'sent', 'delivered', 'read', 'failed', 'cancelled'];
-  if (!channels.includes(channel) || !statuses.includes(status) || typeof page !== 'string' || !/^[1-9]\d{0,5}$/.test(page)) {
+  const types = ['all', 'welcome', 'password-reset', 'task', 'meeting', 'project', 'milestone', 'other'];
+  if (!channels.includes(channel) || !statuses.includes(status) || !types.includes(type) || typeof search !== 'string' || search.length > 100 || typeof page !== 'string' || !/^[1-9]\d{0,5}$/.test(page)) {
     return res.status(400).json({ error: { message: 'Invalid filters or page' } });
   }
   const filter = { channel: channel === 'all' ? { $in: ['email', 'in-app'] } : channel };
   if (status !== 'all') filter.status = status;
+  if (search.trim()) filter.title = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  if (type === 'welcome') filter['metadata.template'] = 'welcome';
+  else if (type === 'password-reset') filter['metadata.type'] = 'auth.password-reset';
+  else if (type === 'meeting') filter['metadata.type'] = /^(meeting\.|project\.meeting\.)/;
+  else if (type === 'project') filter['metadata.type'] = /^project\.(?!meeting\.)/;
+  else if (type === 'task' || type === 'milestone') filter['metadata.type'] = new RegExp(`^${type}\\.`);
+  else if (type === 'other') filter.$nor = [{ 'metadata.template': 'welcome' }, { 'metadata.type': /^(auth\.password-reset|task\.|meeting\.|project\.|milestone\.)/ }];
   const limit = 25;
   const [items, total, groups] = await Promise.all([
-    Notification.find(filter).select('user channel title status createdAt sentAt failedAt nextAttemptAt deliveryAttempts failureCode')
+    Notification.find(filter).select('user recipientEmail channel title status createdAt sentAt failedAt nextAttemptAt deliveryAttempts failureCode metadata.type metadata.template')
       .populate('user', 'name email status').sort({ createdAt: -1, _id: -1 }).skip((Number(page) - 1) * limit).limit(limit).lean(),
     Notification.countDocuments(filter),
     Notification.aggregate([{ $match: { channel: { $in: ['email', 'in-app'] } } }, { $group: { _id: { channel: '$channel', status: '$status' }, count: { $sum: 1 } } }]),
@@ -135,8 +143,9 @@ export async function retryFailedEmail(req, res) {
   if (!MONITOR_ROLES.includes(req.user?.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid notification ID' } });
   if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
-  const notification = await Notification.findOne({ _id: req.params.id, channel: 'email', status: 'failed' }).select('user');
+  const notification = await Notification.findOne({ _id: req.params.id, channel: 'email', status: 'failed' }).select('user metadata.type');
   if (!notification) return res.status(409).json({ error: { message: 'Only failed emails can be retried' } });
+  if (notification.metadata?.type === 'auth.password-reset') return res.status(409).json({ error: { message: 'Request a new password reset code instead' } });
   const recipient = await User.exists({ _id: notification.user, status: 'active', email: { $type: 'string', $ne: '' } });
   if (!recipient) return res.status(409).json({ error: { message: 'The recipient is inactive or has no email address' } });
   await recordAudit('notification', notification._id, 'email-retry-requested', req.user._id, 'Manual retry requested');

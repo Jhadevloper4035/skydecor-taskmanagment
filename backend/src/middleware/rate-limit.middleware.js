@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto';
 import { RateLimit } from '../models/rate-limit.model.js';
 
-function clientKey(req, scope, byIpOnly) {
-  const identifier = byIpOnly ? '' : String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
-  return `${scope}:${req.ip}:${identifier}`;
+function clientKey(req, scope, byIpOnly, byAccountOnly) {
+  let identifier = byIpOnly ? '' : String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
+  if (scope === 'login-account' && !identifier.includes('@')) identifier = identifier.replace(/[^\d+]/g, '');
+  const accountHash = identifier ? createHash('sha256').update(identifier).digest('hex') : '';
+  return `${scope}:${byAccountOnly ? '' : req.ip}:${accountHash}`;
 }
 
-export function rateLimit({ scope, limit, windowMs, byIpOnly = false }) {
+export function rateLimit({ scope, limit, windowMs, byIpOnly = false, byAccountOnly = false }) {
   return async (req, res, next) => {
-    const key = clientKey(req, scope, byIpOnly);
+    const key = clientKey(req, scope, byIpOnly, byAccountOnly);
     const now = new Date();
     const windowExpiresAt = new Date(Date.now() + windowMs);
     const hit = await RateLimit.findOneAndUpdate(

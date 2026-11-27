@@ -78,6 +78,28 @@ test('monitor applies channel and status filters and paginates', async () => {
   assert.equal(res.body.data.total, 30);
 });
 
+test('monitor filters email type and safely escapes subject search', async () => {
+  let query;
+  Notification.find = (filter) => { query = filter; return { select() { return this; }, populate() { return this; }, sort() { return this; }, skip() { return this; }, limit() { return this; }, lean: async () => [] }; };
+  Notification.countDocuments = async () => 0;
+  Notification.aggregate = async () => [];
+  const result = response();
+  await monitorNotifications({ user: { role: 'superadmin' }, query: { channel: 'email', type: 'password-reset', search: 'test.*' } }, result);
+  assert.equal(query['metadata.type'], 'auth.password-reset');
+  assert.equal(query.title.$regex, 'test\\.\\*');
+  const invalid = response();
+  await monitorNotifications({ user: { role: 'superadmin' }, query: { type: 'unknown' } }, invalid);
+  assert.equal(invalid.statusCode, 400);
+});
+
+test('password reset emails cannot be retried from the monitor', async () => {
+  env.email.enabled = true;
+  Notification.findOne = () => ({ select: async () => ({ _id: id, user: id, metadata: { type: 'auth.password-reset' } }) });
+  const result = response();
+  await retryFailedEmail({ user: { role: 'superadmin', _id: id }, params: { id } }, result);
+  assert.equal(result.statusCode, 409);
+});
+
 test('retry requires configured SMTP', async () => {
   env.email.enabled = false;
   const res = response();

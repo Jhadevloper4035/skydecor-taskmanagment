@@ -8,6 +8,7 @@ import Spinner from '@/components/Spinner'
 import TodoCompletedList from '@/components/TodoCompletedList'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
+import { taskStatusLabel } from '@/utils/taskStatus'
 import type { UserType } from '@/types/auth'
 
 type TaskUser = Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'>
@@ -141,7 +142,7 @@ const Profile = () => {
                         {dateText(task.dueDate)}
                         {isOverdue(task) && <Badge bg="danger" className="ms-2">Exceeded Deadline</Badge>}
                       </td>
-                      <td><Badge bg={statusColor(task.status)}>{task.status}</Badge></td>
+                      <td><Badge bg={statusColor(task.status)}>{taskStatusLabel(task.status)}</Badge></td>
                       <td><Badge bg={priorityColor(task.priority)} text={task.priority === 'Medium' ? 'dark' : undefined}>{task.priority}</Badge></td>
                       <td className="text-end"><Link to={`/tasks/${task._id}`} className="btn btn-sm btn-outline-primary">Open</Link></td>
                     </tr>

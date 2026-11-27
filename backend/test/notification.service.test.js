@@ -196,6 +196,27 @@ test('password reset email reports SMTP failure', async () => {
   assert.equal(await sendPasswordResetOtp('person@example.com', '123456', { sendMail: async () => { throw new Error('SMTP failed'); } }), false);
 });
 
+test('password reset outcomes are recorded without the code or email body', async () => {
+  const records = [];
+  Notification.create = async (record) => { records.push(record); };
+  assert.equal(await sendPasswordResetOtp('person@example.com', '123456', { sendMail: async () => {} }, 'user-1'), true);
+  assert.equal(await sendPasswordResetOtp('person@example.com', '654321', { sendMail: async () => { throw new Error('SMTP failed'); } }, 'user-1'), false);
+  assert.deepEqual(records.map((record) => record.status), ['sent', 'failed']);
+  assert.equal(records[1].deliveryAttempts, 1);
+  assert.equal(records[1].failureCode, 'SMTP_SEND_FAILED');
+  assert.equal(records[0].recipientEmail, 'person@example.com');
+  assert.doesNotMatch(JSON.stringify(records), /123456|654321/);
+});
+
+test('automatic email retries exclude password reset codes', async () => {
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({});
+  let query;
+  Notification.find = (filter) => { query = filter; return { sort() { return this; }, limit() { return this; }, lean: async () => [] }; };
+  await retryEmailNotifications({ sendMail: async () => {} });
+  assert.deepEqual(query['metadata.type'], { $ne: 'auth.password-reset' });
+});
+
 test('failed SMTP send is retained for a later retry without recording an SMTP error message', async () => {
   let update;
   User.find = () => ({ select: async () => [{ _id: 'user-1', email: 'person@example.com' }] });

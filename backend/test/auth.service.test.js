@@ -26,6 +26,7 @@ const originals = {
   userFindById: User.findById,
   userUpdateOne: User.updateOne,
   otpFindOne: PasswordResetOtp.findOne,
+  otpFindOneAndUpdate: PasswordResetOtp.findOneAndUpdate,
   otpFindOneAndDelete: PasswordResetOtp.findOneAndDelete,
   otpUpdateOne: PasswordResetOtp.updateOne,
   auditCreate: AuditLog.create,
@@ -44,6 +45,7 @@ afterEach(() => {
   User.findById = originals.userFindById;
   User.updateOne = originals.userUpdateOne;
   PasswordResetOtp.findOne = originals.otpFindOne;
+  PasswordResetOtp.findOneAndUpdate = originals.otpFindOneAndUpdate;
   PasswordResetOtp.findOneAndDelete = originals.otpFindOneAndDelete;
   PasswordResetOtp.updateOne = originals.otpUpdateOne;
   AuditLog.create = originals.auditCreate;
@@ -90,6 +92,21 @@ test('an access token is rejected after its session version changes', async () =
   let error;
   await authenticate({ get: () => `Bearer ${token}` }, {}, (value) => { error = value; });
   assert.equal(error?.statusCode, 401);
+});
+
+test('superadmin can access only user creation resources in addition to monitoring', async () => {
+  const token = createAccessToken({ id: 'superadmin-1', role: 'superadmin' });
+  BlockedToken.exists = async () => false;
+  User.findById = () => ({ select: async () => ({ _id: 'superadmin-1', role: 'superadmin', status: 'active' }) });
+  for (const [baseUrl, path, method, allowed] of [
+    ['/api/users', '/', 'GET', true], ['/api/users', '/', 'POST', true],
+    ['/api/projects', '/departments', 'GET', true], ['/api/projects', '/departments', 'POST', false],
+    ['/api/users', '/person', 'PATCH', false], ['/api/tasks', '/', 'GET', false],
+  ]) {
+    let error;
+    await authenticate({ get: () => `Bearer ${token}`, baseUrl, path, method }, {}, (value) => { error = value; });
+    assert.equal(error?.statusCode, allowed ? undefined : 403, `${method} ${baseUrl}${path}`);
+  }
 });
 
 test('an old refresh session cannot be rotated after the session version changes', async () => {
@@ -267,7 +284,11 @@ test('password reset consumes the OTP, updates the hash, and revokes sessions', 
   User.updateOne = async (filter, update) => {
     userUpdate = { filter, update };
   };
-  PasswordResetOtp.findOne = () => ({ select: async () => otp });
+  PasswordResetOtp.findOneAndUpdate = (filter, update) => {
+    assert.deepEqual(filter.attempts, { $lt: 5 });
+    assert.deepEqual(update, { $inc: { attempts: 1 } });
+    return { select: async () => otp };
+  };
   PasswordResetOtp.findOneAndDelete = async (filter) => {
     consumedFilter = filter;
     return otp;
@@ -356,7 +377,7 @@ test('rate limiter blocks after the configured attempt count', async () => {
   let update;
   RateLimit.findOneAndUpdate = async (filter, body, options) => {
     update = body;
-    assert.equal(filter.key, 'login:127.0.0.1:admin@example.com');
+    assert.match(filter.key, /^login:127\.0\.0\.1:[a-f0-9]{64}$/);
     assert.equal(options.updatePipeline, true);
     return hit;
   };

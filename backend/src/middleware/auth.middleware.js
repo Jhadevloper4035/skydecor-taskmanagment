@@ -23,8 +23,10 @@ export async function authenticate(req, res, next) {
   }
 
   req.user = user;
-  if (user.role === 'superadmin' && !['/api/auth', '/api/notifications'].includes(req.baseUrl)) {
-    return next(authError(403, 'Forbidden'));
+  if (user.role === 'superadmin') {
+    const userCreationAccess = req.baseUrl === '/api/users' && req.path === '/' && ['GET', 'POST'].includes(req.method);
+    const departmentOptions = req.baseUrl === '/api/projects' && req.path === '/departments' && req.method === 'GET';
+    if (!['/api/auth', '/api/notifications'].includes(req.baseUrl) && !userCreationAccess && !departmentOptions) return next(authError(403, 'Forbidden'));
   }
   return next();
 }

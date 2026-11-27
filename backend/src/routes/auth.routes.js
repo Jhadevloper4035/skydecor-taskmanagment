@@ -9,7 +9,7 @@ export const authRouter = Router();
 
 authRouter.get('/setup/status', asyncHandler(rateLimit({ scope: 'setup-status', limit: 30, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(setupStatus));
 authRouter.post('/setup', asyncHandler(rateLimit({ scope: 'setup', limit: 5, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(setupAdmin));
-authRouter.post('/login', asyncHandler(rateLimit({ scope: 'login', limit: 10, windowMs: 15 * 60 * 1000 })), asyncHandler(login));
+authRouter.post('/login', asyncHandler(rateLimit({ scope: 'login-ip', limit: 100, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(rateLimit({ scope: 'login-account', limit: 10, windowMs: 15 * 60 * 1000, byAccountOnly: true })), asyncHandler(login));
 authRouter.post('/refresh', asyncHandler(rateLimit({ scope: 'refresh', limit: 60, windowMs: 15 * 60 * 1000 })), asyncHandler(refresh));
 authRouter.post('/logout', asyncHandler(logout));
 authRouter.post('/password-reset/request', asyncHandler(rateLimit({ scope: 'password-reset-request', limit: 5, windowMs: 60 * 60 * 1000 })), asyncHandler(requestPasswordReset));

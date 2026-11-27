@@ -20,28 +20,6 @@ function ids(value) {
   return uniqueIds.length <= 100 ? uniqueIds : null;
 }
 
-function departmentPeople(value) {
-  if (value === undefined) return [];
-  return ids(value);
-}
-
-async function validateDepartmentPeople({ manager, teamLeads, teamMembers }) {
-  const selected = [...new Set([manager, ...teamLeads, ...teamMembers].filter(Boolean))];
-  if (!selected.length) return { people: [], error: '' };
-  if (selected.length > 100 || selected.some((id) => !mongoose.isValidObjectId(id))) return { error: 'Select up to 100 valid department people' };
-
-  const people = await User.find({ _id: { $in: selected }, status: 'active' }).select('_id role department').limit(100);
-  if (people.length !== selected.length) return { error: 'Select active department people' };
-
-  const byId = new Map(people.map((person) => [String(person._id), person]));
-  if (manager && !['director', 'manager'].includes(byId.get(manager)?.role)) return { error: 'Select an active director or manager' };
-  if (teamLeads.some((id) => byId.get(id)?.role !== 'team-lead')) return { error: 'Select active team leads' };
-  if (teamMembers.some((id) => ['admin', 'superadmin', 'director', 'manager', 'team-lead'].includes(byId.get(id)?.role))) return { error: 'Select active team members' };
-  if (people.some((person) => person.department)) return { error: 'One or more people already belong to a department' };
-
-  return { people, error: '' };
-}
-
 async function activeUsers(value) {
   const userIds = ids(value);
   if (userIds === null) return null;
@@ -84,21 +62,12 @@ export async function createDepartment(req, res) {
   if (!canManageStructure(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   const code = typeof req.body.code === 'string' ? req.body.code.trim().toUpperCase() : '';
-  const manager = typeof req.body.manager === 'string' ? req.body.manager : '';
-  const teamLeads = departmentPeople(req.body.teamLeads);
-  const teamMembers = departmentPeople(req.body.teamMembers);
-  if (!name || name.length > 120 || !/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(code) || (req.body.manager !== undefined && typeof req.body.manager !== 'string') || teamLeads === null || teamMembers === null || (manager && !mongoose.isValidObjectId(manager))) return res.status(400).json({ error: { message: 'Enter a department name, valid code, and department people' } });
-  const { people, error } = await validateDepartmentPeople({ manager, teamLeads, teamMembers });
-  if (error) return res.status(400).json({ error: { message: error } });
+  if (!name || name.length > 120 || !/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(code) || Object.keys(req.body).some((field) => !['name', 'code'].includes(field))) return res.status(400).json({ error: { message: 'Enter a department name and valid code' } });
   let department;
-  try { department = await Department.create({ name, code, ...(manager && { manager }) }); }
+  try { department = await Department.create({ name, code }); }
   catch (error) { if (error.code === 11000) return res.status(409).json({ error: { message: 'A department with this name or code already exists' } }); throw error; }
-  if (people.length) {
-    await User.updateMany({ _id: { $in: people.map((person) => person._id) }, department: null }, { department: department._id });
-    await Promise.all(people.map((person) => recordAudit('user', person._id, 'department-changed', req.user._id, 'User department assignment changed')));
-  }
-  await recordAudit('department', department._id, 'created', req.user._id);
-  await department.populate('manager', 'name email role status');
+  try { await recordAudit('department', department._id, 'created', req.user._id); }
+  catch { console.error('Department created but audit record could not be written'); }
   return res.status(201).json({ data: department });
 }
 

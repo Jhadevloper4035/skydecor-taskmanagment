@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, test } from 'node:test';
 import mongoose from 'mongoose';
 import { addTaskNote, createTask, delegateTask, deleteTask, getMyCompletionSummary, getProjectTaskSummary, getTask, listReviewQueue, listTaskAssignees, listTaskParticipants, listTaskLeaderboard, listTasks, rejectTask, submitTaskForReview, taskNoteRecipientIds, updateTask } from '../src/controllers/task.controller.js';
@@ -59,6 +60,21 @@ test('task list rejects invalid priority filters', async () => {
   const response = res();
   await listTasks({ user: { _id: 'manager-1', role: 'manager' }, query: { priority: 'invalid' } }, response);
   assert.equal(response.statusCode, 400);
+});
+
+test('task creation returns the original task for a retry and rejects a changed request', async () => {
+  const body = { title: 'Prepare report', assignee: 'member-1' };
+  const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  const task = { _id: 'task-1', title: body.title, creationRequestHash: hash, populate: async () => {} };
+  Task.findOne = () => ({ setOptions() { return this; }, select: async () => task });
+  const request = { user: { _id: 'manager-1', role: 'manager' }, body, get: () => 'retry-key-123456789' };
+  const retry = res();
+  await createTask(request, retry);
+  assert.equal(retry.statusCode, 200);
+  assert.equal(retry.body.data._id, 'task-1');
+  const changed = res();
+  await createTask({ ...request, body: { ...body, title: 'Different task' } }, changed);
+  assert.equal(changed.statusCode, 409);
 });
 
 test('task list supports pagination without a project filter', async () => {
@@ -864,6 +880,19 @@ test('delegation creates a linked child without changing parent accountability',
   }
 });
 
+test('assignee can change progress, while a read-only viewer cannot', async () => {
+  const task = { _id: 'task-1', title: 'Task', status: 'To Do', assignee: 'sales-1', createdBy: 'manager-1', accountableOwner: 'manager-1', accessUsers: ['viewer-1'], activity: [], notificationOutbox: [], save: async () => {}, populate: async () => {} };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const viewer = res();
+  await updateTask({ user: { _id: 'viewer-1', role: 'sales' }, params: { id: 'task-1' }, body: { status: 'In Progress' } }, viewer);
+  assert.equal(viewer.statusCode, 403);
+  const assignee = res();
+  await updateTask({ user: { _id: 'sales-1', role: 'sales' }, params: { id: 'task-1' }, body: { status: 'In Progress' } }, assignee);
+  assert.equal(assignee.statusCode, 200);
+  assert.equal(task.status, 'In Progress');
+});
+
 test('assigned user cannot mark a task done without review approval', async () => {
   let query;
   Task.find = (filter) => {
@@ -1000,6 +1029,31 @@ test('only the accountable task owner can approve submitted work', async () => {
   assert.equal(task.reviewSubmissions[0].decision, 'approved');
   assert.equal(task.reviewSubmissions[0].decisionComment, 'Work verified and approved.');
   assert.equal(task.activity.at(-1).type, 'approved');
+});
+
+test('declined work returns to progress, can be resubmitted, and completes on approval', async () => {
+  const task = { _id: 'task-1', status: 'In Progress', assignee: 'sales-1', accountableOwner: 'manager-1', activity: [], reviewSubmissions: [], reviewRejections: [], save: async () => {}, populate: async () => {} };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const assignee = { _id: 'sales-1', role: 'sales' };
+  const owner = { _id: 'manager-1', role: 'manager' };
+  const submit = async (description) => {
+    const response = res();
+    await submitTaskForReview({ user: assignee, params: { id: 'task-1' }, body: { description } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(task.status, 'Review');
+  };
+  await submit('First submission');
+  const declined = res();
+  await rejectTask({ user: owner, params: { id: 'task-1' }, body: { comment: 'Please revise' } }, declined);
+  assert.equal(declined.statusCode, 200);
+  assert.equal(task.status, 'In Progress');
+  await submit('Revised submission');
+  const approved = res();
+  await updateTask({ user: owner, params: { id: 'task-1' }, body: { status: 'Done' } }, approved);
+  assert.equal(approved.statusCode, 200);
+  assert.equal(task.status, 'Done');
+  assert.deepEqual(task.reviewSubmissions.map((submission) => submission.decision), ['declined', 'approved']);
 });
 
 test('review decisions require a current pending submission and legacy tasks can be submitted by their assignee', async () => {

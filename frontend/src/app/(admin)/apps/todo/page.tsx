@@ -17,6 +17,7 @@ import { useAuthStore } from '@/store/authStore'
 import type { UploadFileType } from '@/types/component-props'
 import type { UserType } from '@/types/auth'
 import { formatFileSize } from '@/utils/other'
+import { taskStatusLabel } from '@/utils/taskStatus'
 
 type TodoStatus = 'Pending' | 'In-Progress' | 'Completed'
 type TaskStatus = 'Backlog' | 'To Do' | 'In Progress' | 'Review' | 'Testing' | 'Blocked' | 'Done'
@@ -77,7 +78,6 @@ const todoStatuses = ['Pending', 'In-Progress', 'Completed']
 const taskStatuses = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done']
 const editableTaskStatuses = taskStatuses.filter((status) => status !== 'Done')
 const statusVariant = (status: TodoStatus | TaskStatus) => (status === 'Completed' || status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : status === 'In-Progress' || status === 'In Progress' || status === 'Review' || status === 'Testing' ? 'warning' : 'primary')
-const taskStatusLabel = (status: TodoStatus | TaskStatus) => status === 'Review' ? 'Submitted' : status
 const priorityColor = (priority: TodoPriority) => (priority === 'Critical' || priority === 'High' ? 'danger' : priority === 'Medium' ? 'warning' : 'success')
 const personId = (person?: string | TodoUser) => (typeof person === 'object' ? person._id : person)
 const personRole = (person?: string | TodoUser) => (typeof person === 'object' ? person.role : '')
@@ -88,24 +88,10 @@ const personCell = (person?: TodoUser) => person ? (
     <div className="text-muted fs-13 text-truncate">{person.email}</div>
   </div>
 ) : <span className="text-muted">—</span>
-const taskHierarchy = (todo: SalesTodo) => {
-  const assignee = personObject(todo.assignee || todo.assignedTo)
-  if (!assignee) return { assignee: undefined, teamLead: undefined, manager: undefined }
-  if (assignee.role === 'manager') return { assignee, teamLead: undefined, manager: assignee }
-
-  const directManager = personObject(assignee.manager)
-  if (assignee.role === 'team-lead') return { assignee, teamLead: assignee, manager: directManager?.role === 'manager' ? directManager : undefined }
-
-  return {
-    assignee,
-    teamLead: directManager?.role === 'team-lead' ? directManager : undefined,
-    manager: directManager?.role === 'team-lead' ? personObject(directManager.manager) : directManager?.role === 'manager' ? directManager : undefined,
-  }
-}
+const taskOwner = (todo: SalesTodo) => personObject(todo.project ? todo.createdBy : todo.accountableOwner) || personObject(todo.createdBy)
 const dayKey = (value: string | Date) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 const isToday = (value?: string) => Boolean(value && dayKey(value) === dayKey(new Date()))
 const isOverdue = (todo: SalesTodo) => Boolean(todo.dueDate && todo.status !== 'Completed' && todo.status !== 'Done' && new Date(todo.dueDate).getTime() < Date.now() && !isToday(todo.dueDate))
-const isReviewDeclined = (todo: SalesTodo) => todo.status === 'In Progress' && Boolean(todo.reviewRejections?.length)
 const attachmentName = (file: TaskAttachment) => (file.originalName || file.key).replace(/^\.?\//, '')
 const attachmentExtension = (file: TaskAttachment) => attachmentName(file).split('.').pop()?.toUpperCase() || 'FILE'
 
@@ -787,7 +773,7 @@ const TODO = () => {
                 <option value="">All statuses</option>
                 {(isTodoPage ? todoStatuses : taskStatuses).map((status) => (
                   <option key={status} value={status}>
-                    {status === 'To Do' ? 'Pending' : status}
+                    {status === 'To Do' ? 'Pending' : isTodoPage ? status : taskStatusLabel(status)}
                   </option>
                 ))}
               </Form.Select>
@@ -873,12 +859,15 @@ const TODO = () => {
               <tr>
                 <th className="border-0 py-2" style={{ width: 120 }}>Task ID</th>
                 <th className="border-0 py-2">Task summary</th>
+                <th className="border-0 py-2">Task Owner</th>
+                <th className="border-0 py-2">Current Assignee</th>
+                <th className="border-0 py-2">Status</th>
                 <th className="border-0 py-2" style={{ width: 220 }}>Submitted</th>
                 <th className="border-0 py-2 text-center" style={{ width: 290 }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={4} className="text-center py-5"><Spinner className="spinner-border-sm me-2" tag="span" />Loading approval tasks...</td></tr>}
+              {loading && <tr><td colSpan={7} className="text-center py-5"><Spinner className="spinner-border-sm me-2" tag="span" />Loading approval tasks...</td></tr>}
               {!loading && visibleTodos.map((todo) => (
                 <tr key={todo._id}>
                   <td><Badge bg="light" text="dark">{todo.ticketNumber || '-'}</Badge></td>
@@ -886,6 +875,9 @@ const TODO = () => {
                     <div className="fw-medium">{todo.title}</div>
                     {todo.description && <div className="text-muted fs-13">{todo.description}</div>}
                   </td>
+                  <td>{personCell(taskOwner(todo))}</td>
+                  <td>{personCell(personObject(todo.assignee))}</td>
+                  <td><Badge bg="warning" text="dark">{taskStatusLabel(todo.status)}</Badge></td>
                   <td>
                     <div>{personObject(todo.submittedForReviewBy)?.name || 'Assignee'}</div>
                     <div className="text-muted fs-13">{todo.submittedForReviewAt ? new Date(todo.submittedForReviewAt).toLocaleString() : '-'}</div>
@@ -904,15 +896,13 @@ const TODO = () => {
         </div>
         ) : (
         <div className="table-responsive table-centered">
-          <Table hover className="mb-0 align-middle" style={{ minWidth: isTodoPage ? 760 : 1640 }}>
+          <Table hover className="mb-0 align-middle" style={{ minWidth: isTodoPage ? 760 : 1280 }}>
             <thead className="bg-light bg-opacity-50">
               <tr>
                 {isTodoPage && <th className="border-0 py-2 text-center" style={{ width: 48 }}>Done</th>}
                 {!isTodoPage && <th className="border-0 py-2" style={{ width: 120 }}>Task ID</th>}
                 <th className="border-0 py-2" style={{ minWidth: 360 }}>{itemName}</th>
                 {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Task Owner</th>}
-                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Assigned Manager</th>}
-                {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Team Lead</th>}
                 {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Current Assignee</th>}
                 {!isTodoPage && <th className="border-0 py-2" style={{ width: 180 }}>Created on</th>}
                 <th className="border-0 py-2" style={{ width: 160 }}>Deadline</th>
@@ -926,7 +916,7 @@ const TODO = () => {
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={isTodoPage ? 6 : isAssignedToMePage ? 11 : 13} className="text-center py-5">
+                  <td colSpan={isTodoPage ? 6 : isAssignedToMePage ? 9 : 11} className="text-center py-5">
                     <Spinner className="spinner-border-sm me-2" tag="span" />
                     <span className="text-muted">Loading {itemName.toLowerCase()}s...</span>
                   </td>
@@ -934,7 +924,6 @@ const TODO = () => {
               )}
               {!loading &&
                 visibleTodos.map((todo) => {
-                  const hierarchy = taskHierarchy(todo)
                   const currentAssignee = personObject(todo.assignee)
                   const currentAssigneeId = personId(todo.assignee)
 
@@ -964,9 +953,7 @@ const TODO = () => {
                         </div>
                       )}
                     </td>
-                    {!isTodoPage && <td>{personCell(personObject(todo.accountableOwner) || personObject(todo.createdBy))}</td>}
-                    {!isTodoPage && <td>{personCell(hierarchy.manager)}</td>}
-                    {!isTodoPage && <td>{personCell(hierarchy.teamLead)}</td>}
+                    {!isTodoPage && <td>{personCell(taskOwner(todo))}</td>}
                     {!isTodoPage && <td>
                       {canAssign && canReassignTask(todo) ? (
                         <Form.Select size="sm" value={personId(todo.assignee) || ''} onChange={(event) => reassignTask(todo, event.target.value)}>
@@ -980,7 +967,7 @@ const TODO = () => {
                           ))}
                         </Form.Select>
                       ) : (
-                        personCell(hierarchy.assignee) || user?.name || '-'
+                        personCell(currentAssignee)
                       )}
                     </td>}
                     {!isTodoPage && <td>{todo.createdAt ? new Date(todo.createdAt).toLocaleString() : '-'}</td>}
@@ -1001,9 +988,9 @@ const TODO = () => {
                     </td>
                     <td>
                       {!isTodoPage ? (
-                        isReviewDeclined(todo) ? <Badge bg="danger">Declined</Badge> : todo.status === 'Review' || !canEditTask(todo) ? <Badge bg="warning" text="dark">{taskStatusLabel(todo.status)}</Badge> : (
+                        todo.status === 'Review' || todo.status === 'Done' || (!canEditTask(todo) && personId(todo.assignee) !== user?._id) ? <Badge bg={statusVariant(todo.status)} text={statusVariant(todo.status) === 'warning' ? 'dark' : undefined}>{taskStatusLabel(todo.status)}</Badge> : (
                           <Form.Select size="sm" value={todo.status} onChange={(event) => updateStatus(todo, event.target.value as TaskStatus)}>
-                            {editableTaskStatuses.filter((status) => status !== 'Review').map((status) => <option key={status}>{status}</option>)}
+                            {editableTaskStatuses.filter((status) => status !== 'Review').map((status) => <option key={status} value={status}>{taskStatusLabel(status)}</option>)}
                           </Form.Select>
                         )
                       ) : (

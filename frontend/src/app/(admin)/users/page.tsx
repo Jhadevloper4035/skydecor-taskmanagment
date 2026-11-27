@@ -505,7 +505,7 @@ const UsersPage = () => {
               <Form.Label>Designation</Form.Label>
               <Form.Control value={editForm.designation} onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Finance Controller" />
             </Form.Group>
-            {isAdmin && <Form.Group className="mb-3" controlId="edit-user-department">
+            {isAdmin && editForm.role !== 'director' && <Form.Group className="mb-3" controlId="edit-user-department">
               <Form.Label>Department</Form.Label>
               <Form.Select value={editForm.department} onChange={(event) => setEditForm({ ...editForm, department: event.target.value })}>
                 <option value="">No department assigned</option>

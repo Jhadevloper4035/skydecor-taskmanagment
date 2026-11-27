@@ -130,7 +130,7 @@ test('marking notifications read only updates the current user requested notific
   const response = res();
   await markNotificationsRead({ user: { _id: 'user-1' }, body: { ids: ['notification-1', 'notification-2'] } }, response);
 
-  assert.deepEqual(query, { _id: { $in: ['notification-1', 'notification-2'] }, user: 'user-1' });
+  assert.deepEqual(query, { _id: { $in: ['notification-1', 'notification-2'] }, user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
   assert.equal(update.status, 'read');
   assert.ok(update.readAt instanceof Date);
   assert.deepEqual(response.body, { data: { modifiedCount: 2 } });

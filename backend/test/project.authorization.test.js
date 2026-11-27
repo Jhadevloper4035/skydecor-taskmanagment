@@ -250,12 +250,9 @@ test('project owner can update sharing only with eligible active people', async 
 });
 
 test('admin can create a department while ordinary users cannot', async () => {
-  const managerId = new mongoose.Types.ObjectId();
-  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: managerId, role: 'manager', department: null }]); } });
-  User.updateMany = async () => ({});
   Department.create = async (value) => ({ ...value, populate: async () => {} });
   AuditLog.create = async () => ({});
-  const request = { body: { name: 'Sales', code: 'SALES', manager: String(managerId) } };
+  const request = { body: { name: 'Sales', code: 'SALES' } };
   const admin = response();
   const member = response();
   await createDepartment({ ...request, user: { role: 'admin' } }, admin);
@@ -264,15 +261,13 @@ test('admin can create a department while ordinary users cannot', async () => {
   assert.equal(member.statusCode, 403);
 });
 
-test('department creation validates manager IDs and reports duplicate codes', async () => {
+test('department creation rejects membership fields and reports duplicate codes', async () => {
   const invalid = response();
   await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', manager: 'invalid' } }, invalid);
   assert.equal(invalid.statusCode, 400);
-  const managerId = new mongoose.Types.ObjectId();
-  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: managerId, role: 'manager', department: null }]); } });
   Department.create = async () => { const error = new Error('duplicate'); error.code = 11000; throw error; };
   const duplicate = response();
-  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', manager: String(managerId) } }, duplicate);
+  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES' } }, duplicate);
   assert.equal(duplicate.statusCode, 409);
 });
 
@@ -292,36 +287,15 @@ test('only admins can create a department without assigning a manager', async ()
   assert.equal(saved.manager, undefined);
 });
 
-test('admin can create a department with team leads and team members', async () => {
-  const manager = new mongoose.Types.ObjectId();
-  const teamLead = new mongoose.Types.ObjectId();
-  const teamMember = new mongoose.Types.ObjectId();
-  let assigned;
-  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([
-    { _id: manager, role: 'manager', department: null },
-    { _id: teamLead, role: 'team-lead', department: null },
-    { _id: teamMember, role: 'sales', department: null },
-  ]); } });
-  Department.create = async (value) => ({ _id: new mongoose.Types.ObjectId(), ...value, populate: async () => {} });
-  User.updateMany = async (filter, update) => { assigned = { filter, update }; };
-  AuditLog.create = async () => ({});
-  const result = response();
-  await createDepartment({
-    user: { role: 'admin', _id: new mongoose.Types.ObjectId() },
-    body: { name: 'Sales', code: 'SALES', manager: String(manager), teamLeads: [String(teamLead)], teamMembers: [String(teamMember)] },
-  }, result);
-  assert.equal(result.statusCode, 201);
-  assert.deepEqual(assigned.filter._id.$in.map(String).sort(), [manager, teamLead, teamMember].map(String).sort());
-  assert.equal(assigned.update.department, result.body.data._id);
-});
-
-test('department creation rejects team members already assigned elsewhere', async () => {
-  const teamMember = new mongoose.Types.ObjectId();
-  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: teamMember, role: 'sales', department: new mongoose.Types.ObjectId() }]); } });
-  const result = response();
-  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', teamMembers: [String(teamMember)] } }, result);
-  assert.equal(result.statusCode, 400);
-  assert.equal(result.body.error.message, 'One or more people already belong to a department');
+test('department creation cannot partially assign people', async () => {
+  let created = false;
+  Department.create = async () => { created = true; };
+  for (const extra of [{ manager: String(new mongoose.Types.ObjectId()) }, { teamMembers: [String(new mongoose.Types.ObjectId())] }]) {
+    const result = response();
+    await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', ...extra } }, result);
+    assert.equal(result.statusCode, 400);
+  }
+  assert.equal(created, false);
 });
 
 test('admin cannot create a project', async () => {

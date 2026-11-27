@@ -12,6 +12,7 @@ import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
 import { revokeAllSessions } from '../services/auth-session.service.js';
 
 const PRIVILEGED_ROLES = ['admin'];
+const CREATABLE_ROLES = ['admin', 'director', 'manager', 'team-lead', 'sales'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
 const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone', 'department'];
 const MAX_MANAGER_TEAM_SIZE = 20;
@@ -140,16 +141,17 @@ async function managerCanChange(currentUser, update) {
 
 export async function createUser(req, res) {
   const requestedRole = typeof req.body.role === 'string' ? req.body.role.trim().toLowerCase() : req.body.role;
-  if (req.user && !PRIVILEGED_ROLES.includes(req.user.role)) {
+  if (req.user && !['admin', 'superadmin'].includes(req.user.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can create users' } });
   }
 
   if (requestedRole === 'superadmin') {
     return res.status(400).json({ error: { message: 'This role is no longer available' } });
   }
-  if (req.user && requestedRole === 'admin') {
+  if (req.user && requestedRole === 'admin' && req.user.role !== 'superadmin') {
     return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
   }
+  if (req.user && !CREATABLE_ROLES.includes(requestedRole)) return res.status(400).json({ error: { message: 'Select a valid account type' } });
 
   if (!String(req.body.phone || '').trim()) {
     return res.status(400).json({ error: { message: 'Mobile number is required' } });
@@ -162,14 +164,15 @@ export async function createUser(req, res) {
   }
 
   const userData = allowedUserUpdate(stripPassword(req.body));
+  if (requestedRole === 'director' && userData.department != null) return res.status(400).json({ error: { message: 'Directors cannot belong to a department' } });
   if (userData.department !== undefined && userData.department !== null) {
-    if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
+    if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
     if (typeof userData.department !== 'string' || !mongoose.isValidObjectId(userData.department) || !(await Department.exists({ _id: userData.department, status: 'active' }))) return res.status(400).json({ error: { message: 'Select an active department' } });
   }
   if (requestedRole !== undefined) userData.role = requestedRole;
   const role = userData.role || 'sales';
   const suppliedReportingTo = userData.reportingTo !== undefined;
-  if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
+  if (suppliedReportingTo && !['admin', 'superadmin'].includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can configure reporting relationships' } });
   }
 
@@ -199,10 +202,22 @@ export async function createUser(req, res) {
     return res.status(403).json({ error: { message: scopeError } });
   }
 
-  const user = await User.create({
-    ...userData,
-    passwordHash: await hashPassword(randomBytes(32).toString('hex')),
-  });
+  if (role === 'admin') {
+    if (userData.status && userData.status !== 'active') return res.status(400).json({ error: { message: 'The admin account must be active' } });
+    await User.collection.createIndex({ role: 1 }, { name: 'one_admin_role', unique: true, partialFilterExpression: { role: 'admin' } });
+  }
+  let user;
+  try {
+    user = await User.create({ ...userData, passwordHash: await hashPassword(randomBytes(32).toString('hex')) });
+  } catch (error) {
+    if (role === 'admin' && error.code === 11000) return res.status(409).json({ error: { message: 'An admin already exists or this email is already in use' } });
+    throw error;
+  }
+
+  if (req.user?.role === 'superadmin') {
+    try { await recordAudit('user', user._id, 'created', req.user._id, 'Account created by superadmin'); }
+    catch { console.error('Unable to record superadmin user creation audit'); }
+  }
 
   let welcomeEmailQueued = false;
   if (!req.skipWelcomeEmail && user.status === 'active') {
@@ -322,8 +337,10 @@ export async function listUsers(req, res) {
     return res.status(400).json({ error: { message: 'Enter a valid page and a limit between 1 and 100' } });
   }
   const filter = {};
+  let usersQuery = User.find(filter);
+  if (req.user?.role === 'superadmin') usersQuery = usersQuery.select('name role status');
   const [users, total] = await Promise.all([
-    User.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
+    usersQuery.sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
     User.countDocuments(filter),
   ]);
   return res.json({ data: users, meta: { page, limit, total } });
@@ -373,6 +390,7 @@ export async function updateUser(req, res) {
   if (!currentUser) {
     return res.status(404).json({ error: { message: 'User not found' } });
   }
+  if (currentUser.role === 'superadmin') return res.status(403).json({ error: { message: 'Superadmin accounts cannot be changed here' } });
   const currentScopeError = await managerScopeError(
     req.user,
     currentUser.role,
@@ -405,6 +423,9 @@ export async function updateUser(req, res) {
     return res.status(400).json({ error: { message: 'Additional directors must be a list' } });
   }
   const role = update.role || currentUser.role;
+  if (role === 'director' && ((update.department !== undefined && update.department !== null) || (update.role === 'director' && currentUser.role !== 'director' && update.department === undefined && currentUser.department))) {
+    return res.status(400).json({ error: { message: 'Directors cannot belong to a department; clear the department first' } });
+  }
   const managerId = update.manager === undefined ? currentUser.manager : update.manager;
   const reportingTo = cleanReportingTo(suppliedReportingTo ? update.reportingTo : currentUser.reportingTo, currentUser._id);
   if (reportingTo === null) return res.status(400).json({ error: { message: 'Reporting relationships must be a list' } });
@@ -496,6 +517,7 @@ export async function resetUserPassword(req, res) {
   }
   const user = await User.findById(req.params.id);
   if (!user) return res.status(404).json({ error: { message: 'User not found' } });
+  if (user.role === 'superadmin') return res.status(403).json({ error: { message: 'Superadmin passwords cannot be reset by an administrator' } });
   const passwordHash = await hashPassword(password);
   await PasswordResetOtp.deleteMany({ user: user._id });
   const updated = await User.findByIdAndUpdate(user._id, { passwordHash, passwordChangedAt: new Date(), sessionVersion: randomUUID() }, { returnDocument: 'after' });

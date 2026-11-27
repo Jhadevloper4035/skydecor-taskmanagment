@@ -10,11 +10,13 @@ import { registerWorker, runMonitoredWorker } from './service-monitor.service.js
 
 export async function processProjectNotifications() {
   const projects = await Project.find({ 'notificationOutbox._id': { $exists: true } })
-    .select('notificationOutbox').limit(100).lean();
+    .select('notificationOutbox owner members viewers status').limit(100).lean();
+  let failed = false;
   for (const project of projects) {
     for (const event of project.notificationOutbox) {
       try {
-        await queueNotificationDeliveries(event.recipients, {
+        const allowed = new Set(project.status === 'active' ? [project.owner, ...(project.members || []), ...(project.viewers || [])].map(String) : []);
+        await queueNotificationDeliveries(event.recipients.filter((recipient) => allowed.has(String(recipient))), {
           title: event.title,
           body: event.body,
           metadata: event.metadata,
@@ -22,13 +24,16 @@ export async function processProjectNotifications() {
         });
         await Project.updateOne({ _id: project._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false });
       } catch {
+        failed = true;
         console.error('Project notification delivery could not be queued');
       }
     }
   }
+  if (failed) throw new Error('Project notifications could not all be queued');
 }
 
 export async function processOtherNotifications() {
+  let failed = false;
   for (const model of [Milestone, Task, Meeting]) {
     try {
       const documents = await model.find({ 'notificationOutbox._id': { $exists: true } })
@@ -64,14 +69,17 @@ export async function processOtherNotifications() {
             await queueNotificationDeliveries(recipients, { ...event, idempotencyKey });
             await model.updateOne({ _id: document._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false, withArchived: true });
           } catch {
+            failed = true;
             console.error(`${model.modelName} notification delivery could not be queued`);
           }
         }
       }
     } catch {
+      failed = true;
       console.error(`${model.modelName} notification worker failed`);
     }
   }
+  if (failed) throw new Error('Notifications could not all be queued');
 }
 
 export function startProjectNotificationWorker() {

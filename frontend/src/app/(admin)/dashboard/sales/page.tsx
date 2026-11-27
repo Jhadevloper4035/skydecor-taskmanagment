@@ -5,6 +5,7 @@ import InfoTooltip from '@/components/InfoTooltip'
 import DashboardReminders from '@/components/DashboardReminders'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
+import { taskStatusLabel } from '@/utils/taskStatus'
 import type { ApexOptions } from 'apexcharts'
 import type { UserType } from '@/types/auth'
 import type { DashboardTaskSummary } from '@/types/dashboard'
@@ -14,7 +15,7 @@ import ReactApexChart from 'react-apexcharts'
 import { Link } from 'react-router-dom'
 
 type TaskUser = Pick<UserType, '_id' | 'name' | 'email' | 'role'>
-type Task = { _id: string; title?: string; assignee?: string | TaskUser; createdBy?: string | TaskUser; status: string; priority: string; dueDate?: string; createdAt?: string; completedAt?: string }
+type Task = { _id: string; title?: string; project?: string; assignee?: string | TaskUser; createdBy?: string | TaskUser; accountableOwner?: string | TaskUser; status: string; priority: string; dueDate?: string; createdAt?: string; completedAt?: string }
 type Meeting = { _id: string; title: string; organizer?: TaskUser; attendees?: TaskUser[]; startAt: string; durationMinutes: number; status: string; externalAttendee?: string }
 type MeetingSummary = { upcoming: Meeting[]; upcomingTotal: number; participants: { _id: { people: string[]; when: 'today' | 'upcoming' | 'other' }; count: number }[] }
 type Todo = { _id: string; title: string; status: 'Pending' | 'In-Progress' | 'Completed'; priority: 'Low' | 'Medium' | 'High'; dueDate?: string }
@@ -24,6 +25,7 @@ type Project = { _id: string; name: string; code: string; owner?: { name?: strin
 type DelayedMilestone = { _id: string; name: string; status: string; dueDate: string; project: { _id: string; name: string; code: string } }
 
 const personName = (person?: TaskUser) => person?.name || 'Unassigned'
+const taskOwner = (task: Task) => task.project ? task.createdBy : task.accountableOwner || task.createdBy
 const dateKey = (value: string | Date, timezone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 const monthKey = (value: string | Date, timezone: string) => dateKey(value, timezone).slice(0, 7)
 const dateTime = (value: string, timezone: string) => new Intl.DateTimeFormat(undefined, { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
@@ -275,14 +277,14 @@ const ManagerDashboard = () => {
               ) : (
                 <div className="table-responsive">
                   <Table hover className="align-middle mb-0" style={{ minWidth: 860 }}>
-                    <thead><tr><th>Task</th><th>Created by</th><th>Assignee</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead>
+                    <thead><tr><th>Task</th><th>Task Owner</th><th>Current Assignee</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead>
                     <tbody>
                       {directorAllTasks.map((task) => (
                         <tr key={task._id}>
                           <td><Link to={`/tasks/${task._id}`} className="fw-semibold">{task.title || task._id}</Link></td>
-                          <td>{personName(typeof task.createdBy === 'object' ? task.createdBy : undefined)}</td>
+                          <td>{personName(typeof taskOwner(task) === 'object' ? taskOwner(task) as TaskUser : undefined)}</td>
                           <td>{personName(typeof task.assignee === 'object' ? task.assignee : undefined)}</td>
-                          <td><Badge bg={task.status === 'Done' ? 'success' : task.status === 'Blocked' ? 'danger' : 'primary'}>{task.status}</Badge></td>
+                          <td><Badge bg={task.status === 'Done' ? 'success' : task.status === 'Blocked' ? 'danger' : 'primary'}>{taskStatusLabel(task.status)}</Badge></td>
                           <td><Badge bg={task.priority === 'Critical' ? 'danger' : task.priority === 'High' ? 'warning' : 'light'} text={task.priority === 'Critical' ? undefined : 'dark'}>{task.priority}</Badge></td>
                           <td>{task.dueDate ? dateTime(task.dueDate, timezone) : 'No date'}</td>
                         </tr>
@@ -361,13 +363,13 @@ const ManagerDashboard = () => {
             {!myCriticalTasks.length ? <Alert variant="info" className="mb-0">No critical-priority tasks are assigned to you.</Alert> : (
               <div className="table-responsive">
                 <Table hover className="align-middle mb-0" style={{ minWidth: 860 }}>
-                  <thead><tr><th>Task</th><th>Created by</th><th>Assignee</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead>
+                  <thead><tr><th>Task</th><th>Task Owner</th><th>Current Assignee</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead>
                   <tbody>{myCriticalTasks.map((task) => (
                     <tr key={task._id}>
                       <td><Link to={`/tasks/${task._id}`} className="fw-semibold">{task.title || task._id}</Link></td>
-                      <td>{personName(typeof task.createdBy === 'object' ? task.createdBy : undefined)}</td>
+                      <td>{personName(typeof taskOwner(task) === 'object' ? taskOwner(task) as TaskUser : undefined)}</td>
                       <td>{typeof task.assignee === 'object' && task.assignee ? personName(task.assignee) : manager?.name || 'Unassigned'}</td>
-                      <td><Badge bg={task.status === 'Done' ? 'success' : task.status === 'Blocked' ? 'danger' : 'primary'}>{task.status}</Badge></td>
+                      <td><Badge bg={task.status === 'Done' ? 'success' : task.status === 'Blocked' ? 'danger' : 'primary'}>{taskStatusLabel(task.status)}</Badge></td>
                       <td><Badge bg="danger">{task.priority}</Badge></td>
                       <td>{task.dueDate ? dateTime(task.dueDate, timezone) : 'No date'}</td>
                     </tr>

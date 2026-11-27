@@ -145,7 +145,7 @@ export async function requestPasswordReset(req, res) {
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
 
-  if (!(await sendPasswordResetOtp(user.email, code))) {
+  if (!(await sendPasswordResetOtp(user.email, code, undefined, user._id))) {
     logAuth('auth.password_reset.email_failed', req, { userId: String(user._id) });
     return res.status(502).json({ error: { message: 'Unable to send a reset email. Try again later.' } });
   }
@@ -164,11 +164,12 @@ export async function resetPassword(req, res) {
 
   const user = await User.findOne({ email, status: 'active' });
   const now = new Date();
-  const otp = user && await PasswordResetOtp.findOne({ user: user._id, expiresAt: { $gt: now } }).select('+codeHash');
-  if (!user || !otp || otp.attempts >= PASSWORD_RESET_MAX_ATTEMPTS || !verifyPasswordResetCode(code, otp.codeHash)) {
-    if (otp && otp.attempts < PASSWORD_RESET_MAX_ATTEMPTS) {
-      await PasswordResetOtp.updateOne({ _id: otp._id, attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS } }, { $inc: { attempts: 1 } });
-    }
+  const otp = user && await PasswordResetOtp.findOneAndUpdate(
+    { user: user._id, expiresAt: { $gt: now }, attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS } },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after' },
+  ).select('+codeHash');
+  if (!otp || !verifyPasswordResetCode(code, otp.codeHash)) {
     logAuth('auth.password_reset.failed', req);
     return res.status(400).json({ error: { message: 'The reset code is invalid or expired' } });
   }

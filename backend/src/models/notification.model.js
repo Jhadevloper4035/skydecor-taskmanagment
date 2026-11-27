@@ -14,6 +14,7 @@ const notificationSchema = new mongoose.Schema(
       enum: ['in-app', 'push', 'whatsapp', 'sms', 'email'],
       required: true,
     },
+    recipientEmail: { type: String, trim: true, maxlength: 254 },
     title: {
       type: String,
       trim: true,

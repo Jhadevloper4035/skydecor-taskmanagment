@@ -164,19 +164,14 @@ export const MENU_ITEMS: MenuItemType[] = [
     key: 'users',
     label: 'USERS',
     isTitle: true,
-    roles: ['admin', 'director', 'manager', 'team-lead'],
+    roles: ['admin', 'superadmin', 'director', 'manager', 'team-lead'],
   },
   {
     key: 'user-management',
     icon: 'iconamoon:profile-circle-duotone',
     label: 'User Management',
     children: [
-      {
-        key: 'change-password',
-        label: 'Change Password',
-        url: '/pages/change-password',
-        parentKey: 'user-management',
-      },
+
       {
         key: 'users-list',
         label: 'All Users',
@@ -203,7 +198,13 @@ export const MENU_ITEMS: MenuItemType[] = [
         label: 'Create User',
         url: '/users/create',
         parentKey: 'user-management',
-        roles: ['admin'],
+        roles: ['admin', 'superadmin'],
+      },
+       {
+        key: 'change-password',
+        label: 'Change Password',
+        url: '/pages/change-password',
+        parentKey: 'user-management',
       },
       ...(import.meta.env.MODE === 'production' ? [] : [{
         key: 'users-bulk',

@@ -8,6 +8,7 @@ import { recordAudit } from '../services/audit.service.js';
 import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 import mongoose from 'mongoose';
+import { createHash } from 'node:crypto';
 
 const TASK_MANAGEMENT_ADMIN_ROLES = ['admin'];
 const TASK_MONITORING_ROLES = ['admin'];
@@ -201,6 +202,8 @@ function populateTask(task) {
 async function taskData(task) {
   const data = typeof task.toObject === 'function' ? task.toObject() : { ...task };
   delete data.notificationOutbox;
+  delete data.creationRequestKey;
+  delete data.creationRequestHash;
   // Older records predate accountableOwner; their assignee remains accountable.
   data.accountableOwner ||= data.assignee;
   data.attachments = await signAttachmentUrls(data.attachments || []);
@@ -450,13 +453,15 @@ export async function getDashboardTaskSummary(req, res) {
   const completedMonth = { $eq: [{ $dateToString: { date: '$completedAt', format: '%Y-%m', timezone, onNull: null } }, selectedMonth] };
   const completedWithDates = { $and: [{ $eq: ['$status', 'Done'] }, { $eq: [{ $type: '$dueDate' }, 'date'] }, { $eq: [{ $type: '$completedAt' }, 'date'] }] };
   const sum = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
-  const listFields = { title: 1, ticketNumber: 1, projectEpic: 1, status: 1, priority: 1, dueDate: 1, createdAt: 1, 'assignee._id': 1, 'assignee.name': 1, 'assignee.role': 1, 'createdBy._id': 1, 'createdBy.name': 1, 'createdBy.role': 1 };
+  const listFields = { title: 1, ticketNumber: 1, project: 1, projectEpic: 1, status: 1, priority: 1, dueDate: 1, createdAt: 1, 'assignee._id': 1, 'assignee.name': 1, 'assignee.role': 1, 'createdBy._id': 1, 'createdBy.name': 1, 'createdBy.role': 1, 'accountableOwner._id': 1, 'accountableOwner.name': 1, 'accountableOwner.role': 1 };
   const list = (match, sort, limit, skip = 0) => [
     { $match: match }, { $sort: sort }, ...(skip ? [{ $skip: skip }] : []), { $limit: limit },
     { $lookup: { from: User.collection.name, localField: 'assignee', foreignField: '_id', as: 'assignee' } },
     { $unwind: { path: '$assignee', preserveNullAndEmptyArrays: true } },
     { $lookup: { from: User.collection.name, localField: 'createdBy', foreignField: '_id', as: 'createdBy' } },
     { $unwind: { path: '$createdBy', preserveNullAndEmptyArrays: true } },
+    { $lookup: { from: User.collection.name, localField: 'accountableOwner', foreignField: '_id', as: 'accountableOwner' } },
+    { $unwind: { path: '$accountableOwner', preserveNullAndEmptyArrays: true } },
     { $project: listFields },
   ];
   const [result] = await Task.aggregate([
@@ -545,7 +550,7 @@ export async function listTasks(req, res) {
 
 export async function listReviewQueue(req, res) {
   const tasks = await Task.find({ status: 'Review', $or: [{ project: { $ne: null }, createdBy: req.user._id }, { project: null, accountableOwner: req.user._id }] })
-    .populate('assignee accountableOwner submittedForReviewBy', 'name email role')
+    .populate('assignee accountableOwner createdBy submittedForReviewBy', 'name email role')
     .sort({ submittedForReviewAt: 1 })
     .limit(100);
   return res.json({ data: await Promise.all(tasks.map(taskData)) });
@@ -634,6 +639,17 @@ export async function createTask(req, res) {
   if (!req.body.project && !canAssignTasks(req.user)) {
     return res.status(403).json({ error: { message: 'Forbidden' } });
   }
+  const requestKey = req.get?.('Idempotency-Key');
+  if (requestKey !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(requestKey)) return res.status(400).json({ error: { message: 'Invalid idempotency key' } });
+  const requestHash = requestKey ? createHash('sha256').update(JSON.stringify(req.body)).digest('hex') : undefined;
+  if (requestKey) {
+    const previous = await Task.findOne({ createdBy: req.user._id, creationRequestKey: requestKey }).setOptions({ withArchived: true }).select('+creationRequestHash');
+    if (previous) {
+      if (previous.creationRequestHash !== requestHash) return res.status(409).json({ error: { message: 'This idempotency key was used for a different request' } });
+      await populateTask(previous);
+      return res.status(200).json({ data: await taskData(previous) });
+    }
+  }
 
   if (!req.body.title?.trim()) {
     return res.status(400).json({ error: { message: 'Task title is required' } });
@@ -666,6 +682,7 @@ export async function createTask(req, res) {
     assignee: assignee._id,
     accountableOwner: req.user._id,
     collaborators: (collaborators || []).filter((person) => userId(person) !== userId(assignee._id)),
+    ...(requestKey && { creationRequestKey: requestKey, creationRequestHash: requestHash }),
   });
   const structureError = await applyTaskStructure(task, req.body, req.user);
   if (structureError) return res.status(400).json({ error: { message: structureError } });
@@ -680,8 +697,18 @@ export async function createTask(req, res) {
     body: `${req.user.name || 'A task owner'} created "${task.title}". Open the task to view the details.`,
     metadata: notificationMetadata('task.created', task._id, req.user),
   });
-  await task.save();
-  await recordAudit('task', task._id, 'created', req.user._id, 'Task created');
+  try { await task.save(); }
+  catch (error) {
+    if (requestKey && error.code === 11000 && error.keyPattern?.creationRequestKey) {
+      const previous = await Task.findOne({ createdBy: req.user._id, creationRequestKey: requestKey }).setOptions({ withArchived: true }).select('+creationRequestHash');
+      if (!previous || previous.creationRequestHash !== requestHash) return res.status(409).json({ error: { message: 'This idempotency key was used for a different request' } });
+      await populateTask(previous);
+      return res.status(200).json({ data: await taskData(previous) });
+    }
+    throw error;
+  }
+  try { await recordAudit('task', task._id, 'created', req.user._id, 'Task created'); }
+  catch { console.error('Task created but audit record could not be written'); }
   await populateTask(task);
   return res.status(201).json({ data: await taskData(task) });
 }
@@ -725,7 +752,7 @@ export async function updateTask(req, res) {
   if (previousStatus === 'Review' && req.body.status !== undefined && req.body.status !== 'Done') {
     return res.status(409).json({ error: { message: 'Approve or decline the submission before changing the task status' } });
   }
-  if (req.body.status !== undefined && !['Review', 'Done'].includes(req.body.status) && !canEditTaskDetails(req.user, task)) {
+  if (req.body.status !== undefined && !['Review', 'Done'].includes(req.body.status) && userId(req.user) !== userId(task.assignee) && !canEditTaskDetails(req.user, task)) {
     return res.status(403).json({ error: { message: 'Only the assigned user can change task status' } });
   }
   if (req.body.status === 'Review' && !canSubmitTaskForReview(req.user, task)) {

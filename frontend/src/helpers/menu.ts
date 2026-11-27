@@ -14,7 +14,13 @@ const filterMenuItem = (item: MenuItemType, role?: string): MenuItemType | null 
 }
 
 export const getMenuItems = (role?: string): MenuItemType[] => {
-  if (role === 'superadmin') return MENU_ITEMS.filter((item) => item.key === 'notification-monitor')
+  if (role === 'superadmin') {
+    return MENU_ITEMS
+      .filter((item) => item.key === 'notification-monitor' || item.key === 'user-management')
+      .map((item) => item.key === 'user-management'
+        ? { ...item, children: item.children?.filter((child) => child.key === 'users-create') }
+        : item)
+  }
   return MENU_ITEMS.map((item) => filterMenuItem(item, role)).filter((item): item is MenuItemType => Boolean(item))
 }
 

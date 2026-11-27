@@ -93,6 +93,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const [saving, setSaving] = useState(false)
   const [pendingUploads, setPendingUploads] = useState(0)
   const pendingUploadsRef = useRef(0)
+  const createRequestRef = useRef<{ body: string; key: string } | undefined>(undefined)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [message, setMessage] = useState('')
@@ -210,10 +211,16 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
           ? { status: form.status }
           : { priority: form.priority, dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : '' }),
       }
+      const body = JSON.stringify(!taskId || canAssignGeneral ? { ...taskFields, assignee: form.assignee } : taskFields)
+      if (!taskId && createRequestRef.current?.body !== body) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16))
+        createRequestRef.current = { body, key: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('') }
+      }
       const response = await apiFetch<{ data: Task }>(taskId ? `/tasks/${taskId}` : '/tasks', {
         method: taskId ? 'PATCH' : 'POST',
         token,
-        body: JSON.stringify(!taskId || canAssignGeneral ? { ...taskFields, assignee: form.assignee } : taskFields),
+        ...(!taskId && createRequestRef.current ? { headers: { 'Idempotency-Key': createRequestRef.current.key } } : {}),
+        body,
       })
       toast.success(taskId ? 'Task updated successfully' : 'Task assigned successfully')
       if (taskId) {

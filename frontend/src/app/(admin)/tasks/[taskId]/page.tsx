@@ -11,6 +11,7 @@ import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { apiFetch } from '@/helpers/api'
 import { uploadMultipartFiles } from '@/helpers/upload'
 import { useAuthStore } from '@/store/authStore'
+import { taskStatusLabel } from '@/utils/taskStatus'
 import type { UploadFileType } from '@/types/component-props'
 import type { UserType } from '@/types/auth'
 import { formatFileSize } from '@/utils/other'
@@ -86,7 +87,6 @@ const dateText = (value?: string) =>
     : 'No date set'
 const isOverdue = (task: Task) => Boolean(task.dueDate && task.status !== 'Done' && new Date(task.dueDate).getTime() < Date.now())
 const statusVariant = (status: string) => (status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : ['In Progress', 'Review', 'Testing'].includes(status) ? 'warning' : 'primary')
-const statusLabel = (status: string) => status === 'Review' ? 'Submitted' : status
 const priorityVariant = (priority: string) => (priority === 'Critical' || priority === 'High' ? 'danger' : priority === 'Medium' ? 'warning' : 'success')
 const attachmentName = (file: TaskAttachment) => (file.originalName || file.key).replace(/^\.?\//, '')
 const attachmentExtension = (file: TaskAttachment) => attachmentName(file).split('.').pop()?.toUpperCase() || 'FILE'
@@ -395,7 +395,7 @@ const TaskDetail = () => {
                     <h4 className="card-title mb-0">Task Summary</h4>
                     <div className="d-flex gap-2 flex-wrap">
                       {task.ticketNumber && <Badge bg="light" text="dark">{task.ticketNumber}</Badge>}
-                      <Badge bg={statusVariant(task.status)}>{statusLabel(task.status)}</Badge>
+                      <Badge bg={statusVariant(task.status)}>{taskStatusLabel(task.status)}</Badge>
                       <Badge bg={priorityVariant(task.priority)}>{task.priority} priority</Badge>
                       {isOverdue(task) && <Badge bg="danger">Exceeded Deadline</Badge>}
                     </div>
