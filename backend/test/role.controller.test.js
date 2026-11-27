@@ -58,12 +58,21 @@ test('does not delete an account type assigned to users', async () => {
   assert.equal(response.body.error.message, 'Reassign users before deleting this account type');
 });
 
-test('does not change a built-in account type', async () => {
-  Role.findById = async () => ({ _id: 'role-1', name: 'director', system: true });
+test('updates the display label of a built-in account type without changing its role', async () => {
+  const role = { _id: 'role-1', name: 'director', system: true, save: async () => {} };
+  Role.findById = async () => role;
 
   const response = res();
   await updateRole({ params: { id: 'role-1' }, body: { label: 'Leadership' } }, response);
 
+  assert.equal(response.statusCode, 200);
+  assert.equal(role.label, 'Leadership');
+  assert.equal(role.name, 'director');
+});
+
+test('does not delete a built-in account type', async () => {
+  Role.findById = async () => ({ _id: 'role-1', name: 'director', system: true });
+  const response = res();
+  await deleteRole({ params: { id: 'role-1' } }, response);
   assert.equal(response.statusCode, 403);
-  assert.equal(response.body.error.message, 'Built-in account types cannot be changed');
 });

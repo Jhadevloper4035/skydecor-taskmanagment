@@ -307,9 +307,11 @@ const CreateUserPage = () => {
 
       <Modal show={showNewRoleModal} onHide={() => setShowNewRoleModal(false)} centered>
         <Modal.Header closeButton>
-          <Modal.Title>Add account type</Modal.Title>
+          <Modal.Title>Manage account types</Modal.Title>
         </Modal.Header>
         <Modal.Body>
+          {error && <Alert variant="danger" role="alert">{error}</Alert>}
+          {message && <Alert variant="success" role="status">{message}</Alert>}
           <Form.Label htmlFor="new-account-type">Account type name</Form.Label>
           <InputGroup>
             <Form.Control
@@ -328,7 +330,7 @@ const CreateUserPage = () => {
               <div className="d-flex align-items-center justify-content-between gap-2 border-bottom p-2" key={role._id}>
                 {editingRoleId === role._id ? (
                   <InputGroup>
-                    <Form.Control value={editingRoleLabel} onChange={(event) => setEditingRoleLabel(event.target.value)} />
+                    <Form.Control aria-label={`Edit ${role.label} display name`} maxLength={120} value={editingRoleLabel} onChange={(event) => setEditingRoleLabel(event.target.value)} />
                     <Button type="button" size="sm" onClick={updateRole} disabled={!editingRoleLabel.trim() || roleSaving}>Save</Button>
                     <Button type="button" size="sm" variant="outline-secondary" onClick={() => { setEditingRoleId(''); setEditingRoleLabel('') }}>Cancel</Button>
                   </InputGroup>
@@ -338,22 +340,21 @@ const CreateUserPage = () => {
                       <div className="fw-medium">{role.label}</div>
                       <div className="text-muted fs-13">{role.name}{role.system ? ' · Built-in' : ''}</div>
                     </div>
-                    {!role.system && (
-                      <div className="d-flex gap-1">
-                        <Button type="button" size="sm" variant="outline-primary" onClick={() => { setEditingRoleId(role._id); setEditingRoleLabel(role.label); setConfirmDeleteRoleId('') }}>Edit</Button>
-                        {confirmDeleteRoleId === role._id ? (
+                    <div className="d-flex gap-1">
+                      <Button type="button" size="sm" variant="outline-primary" onClick={() => { setError(''); setMessage(''); setEditingRoleId(role._id); setEditingRoleLabel(role.label); setConfirmDeleteRoleId('') }}>Edit</Button>
+                      {!role.system && (confirmDeleteRoleId === role._id ? (
                           <>
                             <Button type="button" size="sm" variant="danger" onClick={() => deleteRole(role._id)} disabled={roleSaving}>Delete</Button>
                             <Button type="button" size="sm" variant="outline-secondary" onClick={() => setConfirmDeleteRoleId('')}>Cancel</Button>
                           </>
-                        ) : <Button type="button" size="sm" variant="outline-danger" onClick={() => setConfirmDeleteRoleId(role._id)}>Delete</Button>}
-                      </div>
-                    )}
+                        ) : <Button type="button" size="sm" variant="outline-danger" onClick={() => { setError(''); setMessage(''); setConfirmDeleteRoleId(role._id) }}>Delete</Button>)}
+                    </div>
                   </>
                 )}
               </div>
             ))}
           </div>
+          <Form.Text className="text-muted">Built-in account types can be renamed for display but cannot be deleted. Reassign users before deleting a custom type.</Form.Text>
         </Modal.Body>
         <Modal.Footer>
           <Button type="button" variant="outline-secondary" onClick={() => setShowNewRoleModal(false)}>Cancel</Button>

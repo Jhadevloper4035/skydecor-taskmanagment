@@ -39,10 +39,8 @@ export async function createRole(req, res) {
 export async function updateRole(req, res) {
   const role = await Role.findById(req.params.id);
   if (!role) return res.status(404).json({ error: { message: 'Account type not found' } });
-  if (role.system) return res.status(403).json({ error: { message: 'Built-in account types cannot be changed' } });
-
   const label = String(req.body.label || '').trim();
-  if (!label) return res.status(400).json({ error: { message: 'Account type name is required' } });
+  if (!label || label.length > 120) return res.status(400).json({ error: { message: 'Account type name must be 1 to 120 characters' } });
 
   role.label = label;
   await role.save();
