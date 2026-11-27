@@ -16,11 +16,11 @@ function roleLabel(role) {
   return String(role || 'Team member').split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 }
 
-export function buildWelcomeEmail({ name, email, role, phone, designation, timezone, reportingPerson, passwordSetupUrl }) {
+export function buildWelcomeEmail({ name, email, role, phone, designation, department, timezone, reportingPerson, passwordSetupUrl }) {
   const reportingDetails = reportingPerson ? `${reportingPerson.name} (${roleLabel(reportingPerson.role)})${reportingPerson.email ? ` · ${reportingPerson.email}` : ''}` : 'Not assigned';
   const details = [
     ['Name', name], ['Email', email], ['Account type', roleLabel(role)],
-    ['Mobile number', phone], ['Designation', designation], ['Timezone', timezone], ['Reporting person', reportingDetails],
+    ['Reporting person', reportingDetails], ['Department', department], ['Designation', designation], ['Mobile number', phone], ['Timezone', timezone],
   ].filter(([, value]) => value);
   const rows = details.map(([label, value]) => `<tr><td style="padding:11px 16px;border-bottom:1px solid #e8eef4;color:#66778a;font-size:14px;vertical-align:top;">${escapeHtml(label)}</td><td style="padding:11px 16px;border-bottom:1px solid #e8eef4;color:#1e3145;font-size:14px;font-weight:600;vertical-align:top;word-break:break-word;">${escapeHtml(value)}</td></tr>`).join('');
   const signInUrl = `${env.webUrl}/auth/sign-in`;

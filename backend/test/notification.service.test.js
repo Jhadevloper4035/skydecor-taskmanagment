@@ -146,6 +146,7 @@ test('welcome email includes account details without exposing a password', () =>
     role: 'team-lead',
     phone: '12345',
     designation: 'Lead <Sales>',
+    department: 'Sales <North>',
     timezone: 'Asia/Kolkata',
     reportingPerson: { name: 'Rohan Mehta', email: 'rohan@example.com', role: 'manager' },
     passwordSetupUrl: 'https://portal.skydecor.test/auth/reset-pass?email=asha%40example.com',
@@ -154,6 +155,7 @@ test('welcome email includes account details without exposing a password', () =>
   assert.match(email.html, /Asha &lt;Khan&gt;/);
   assert.match(email.html, /Rohan Mehta \(Manager\)/);
   assert.match(email.html, /Lead &lt;Sales&gt;/);
+  assert.match(email.html, /Sales &lt;North&gt;/);
   assert.match(email.html, /12345/);
   assert.match(email.html, /Asia\/Kolkata/);
   assert.match(email.html, /Set or change password/);

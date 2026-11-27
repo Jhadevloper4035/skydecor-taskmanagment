@@ -144,9 +144,6 @@ export async function createUser(req, res) {
     return res.status(403).json({ error: { message: 'Only administrators can create users' } });
   }
 
-  if (!req.body.password) {
-    return res.status(400).json({ error: { message: 'Password is required' } });
-  }
   if (requestedRole === 'superadmin') {
     return res.status(400).json({ error: { message: 'This role is no longer available' } });
   }
@@ -165,6 +162,10 @@ export async function createUser(req, res) {
   }
 
   const userData = allowedUserUpdate(stripPassword(req.body));
+  if (userData.department !== undefined && userData.department !== null) {
+    if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
+    if (typeof userData.department !== 'string' || !mongoose.isValidObjectId(userData.department) || !(await Department.exists({ _id: userData.department, status: 'active' }))) return res.status(400).json({ error: { message: 'Select an active department' } });
+  }
   if (requestedRole !== undefined) userData.role = requestedRole;
   const role = userData.role || 'sales';
   const suppliedReportingTo = userData.reportingTo !== undefined;
@@ -200,12 +201,16 @@ export async function createUser(req, res) {
 
   const user = await User.create({
     ...userData,
-    passwordHash: await hashPassword(req.body.password),
+    passwordHash: await hashPassword(randomBytes(32).toString('hex')),
   });
 
-  if (!req.skipWelcomeEmail) void queueWelcomeEmail(user, userData.manager).catch(() => {});
+  let welcomeEmailQueued = false;
+  if (!req.skipWelcomeEmail && user.status === 'active') {
+    try { welcomeEmailQueued = await queueWelcomeEmail(user, userData.manager); }
+    catch { /* The user was created; report the queue failure without asking the admin to retry creation. */ }
+  }
 
-  res.status(201).json({ data: user });
+  res.status(201).json({ data: user, meta: { welcomeEmailQueued } });
 }
 
 export async function bulkCreateUsers(req, res) {
@@ -253,7 +258,7 @@ export async function bulkCreateUsers(req, res) {
       json(body) { this.body = body; return this; },
     };
     try {
-      await createUser({ user: req.user, skipWelcomeEmail: true, body: { name: name.trim(), email: normalizedEmail, phone: phone.trim(), role: normalizedRole, designation: designation.trim(), timezone: timezone.trim() || 'UTC', status: 'active', manager: manager?._id, password: randomBytes(32).toString('hex') } }, response);
+      await createUser({ user: req.user, skipWelcomeEmail: true, body: { name: name.trim(), email: normalizedEmail, phone: phone.trim(), role: normalizedRole, designation: designation.trim(), timezone: timezone.trim() || 'UTC', status: 'active', manager: manager?._id } }, response);
       if (response.statusCode !== 201) {
         fail(response.body?.error?.message || 'Unable to create user');
         continue;

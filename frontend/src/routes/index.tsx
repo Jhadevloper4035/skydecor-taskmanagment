@@ -170,6 +170,7 @@ const generalRoutes: RoutesProps[] = [
     element: <CreateUser />,
     roles: ['admin'],
   },
+  { path: '/users/:userId/edit', name: 'Edit User', element: <CreateUser />, roles: ['admin'] },
   { path: '/users/bulk', name: 'Bulk Users', element: <BulkUsers />, roles: ['admin'] },
   { path: '/users/superadmin', name: 'Users', element: <Navigate to="/users" replace />, roles: ['admin'] },
   {

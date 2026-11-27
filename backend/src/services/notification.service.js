@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 import { Notification } from '../models/notification.model.js';
 import { User } from '../models/user.model.js';
+import { Department } from '../models/department.model.js';
 import { Meeting } from '../models/meeting.model.js';
 import { buildNotificationEmail, buildPasswordResetEmail, buildWelcomeEmail } from './welcome-email.template.js';
 import { currentReminderFilter } from './meeting-reminder.service.js';
@@ -134,7 +135,7 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
       }
     }
     const welcomeEmail = claimed.metadata?.template === 'welcome'
-      ? buildWelcomeEmail({ name: claimed.metadata.name || user.name, email: user.email, role: claimed.metadata.role, phone: claimed.metadata.phone, designation: claimed.metadata.designation, timezone: claimed.metadata.timezone, reportingPerson: claimed.metadata.reportingPerson, passwordSetupUrl: `${env.webUrl}/auth/reset-pass?email=${encodeURIComponent(user.email)}` })
+      ? buildWelcomeEmail({ name: claimed.metadata.name || user.name, email: user.email, role: claimed.metadata.role, phone: claimed.metadata.phone, designation: claimed.metadata.designation, department: claimed.metadata.department, timezone: claimed.metadata.timezone, reportingPerson: claimed.metadata.reportingPerson, passwordSetupUrl: `${env.webUrl}/auth/reset-pass?email=${encodeURIComponent(user.email)}` })
       : null;
     const brandedNotification = welcomeEmail ? null : notificationEmail(claimed);
     await mailer.sendMail({
@@ -168,6 +169,7 @@ export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTr
   const reportingPerson = reportingPersonId
     ? await User.findById(reportingPersonId).select('name email role')
     : null;
+  const department = user.department ? await Department.findById(user.department).select('name') : null;
 
   const delivery = await createEmailDelivery(user, {
     title: 'Welcome to Skydecor Task Management',
@@ -178,6 +180,7 @@ export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTr
       role: user.role,
       phone: user.phone,
       designation: user.designation,
+      department: department?.name,
       timezone: user.timezone,
       reportingPerson: reportingPerson ? { name: reportingPerson.name, email: reportingPerson.email, role: reportingPerson.role } : null,
       passwordSetupUrl: `${env.webUrl}/auth/reset-pass?email=${encodeURIComponent(user.email)}`,

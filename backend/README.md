@@ -49,6 +49,8 @@ The superadmin can use **Notification Monitor** to inspect in-app and email reco
 
 Admins can queue a welcome email for an active user from the Users page or via `POST /api/users/:id/welcome-email`. The first send attempt starts immediately; the worker retries failures. It includes account details and a link to request a password reset code; it never includes the user's password. Queue acceptance does not confirm delivery.
 
+New users receive an unknown random credential and choose their own password through the welcome email's verification flow. Passwords supplied to user creation are ignored. The creation response reports whether the welcome email was queued; if it was not, configure SMTP and activate the user as needed, then resend the welcome email from Users.
+
 For Hostinger Email, set `SMTP_HOST=smtp.hostinger.com`, `SMTP_PORT=465` and `SMTP_SECURE=true`. Set `SMTP_USER` to the complete mailbox address, `SMTP_PASS` to its mailbox password, and `SMTP_FROM` to that same address (optionally with a display name). Add these to the production environment file on Lightsail and recreate the backend container to apply them. Leave all SMTP identity settings unset until the mailbox details are ready.
 
 ## Password reset
@@ -93,7 +95,7 @@ Project creation and owner-only updates accept up to 10 attachments returned by 
 
 Multipart uploads are limited to 30 requests per user and IP per 15 minutes and two concurrent requests per API process. Each request can contain up to five 10 MB files. The S3 credentials must allow `s3:DeleteObject` on the upload prefix so a failed batch can be cleaned up; cleanup failures are logged for operational follow-up. The concurrency limit applies separately to each API process.
 
-Admins can create departments from the Departments page or `POST /api/projects/departments` using a name, unique code, an optional active director or manager, and optional active team leads and team members. Selected people are assigned to that department; a person already assigned to another department must be moved from User Management first. `GET /api/projects/departments` lists active departments for project creation.
+Admins can create departments from the Departments page using a name and unique code. When creating a manager, team lead or team member, admins can optionally select an active department. Existing users can be assigned or moved through User Management. Department assignment does not change reporting relationships or project access. `GET /api/projects/departments` lists active departments.
 
 With Docker:
 

@@ -7,6 +7,7 @@ import { AuditLog } from '../src/models/audit-log.model.js';
 import mongoose from 'mongoose';
 import { env } from '../src/config/env.js';
 import { descendantIds } from '../src/services/hierarchy.service.js';
+import { verifyPassword } from '../src/services/password.service.js';
 
 const originalEmailEnabled = env.email.enabled;
 before(() => { env.email.enabled = false; });
@@ -94,6 +95,18 @@ test('only admins can assign or clear an active department', async () => {
   assert.deepEqual(audits.map((entry) => entry.action), ['department-changed', 'department-changed']);
 });
 
+test('user creation validates department assignment before creating an account', async () => {
+  const department = String(new mongoose.Types.ObjectId());
+  Department.exists = async (filter) => filter._id === department && filter.status === 'active';
+  const body = { name: 'Member', email: 'member@example.com', phone: '1234567890', password: 'password123', role: 'sales', department: 'invalid' };
+  const invalid = res();
+  await createUser({ user: { role: 'admin' }, body }, invalid);
+  assert.equal(invalid.statusCode, 400);
+  const denied = res();
+  await createUser({ user: { role: 'manager' }, body: { ...body, department } }, denied);
+  assert.equal(denied.statusCode, 403);
+});
+
 test('cannot create a second admin user', async () => {
   User.exists = async () => ({ _id: 'admin-1' });
 
@@ -131,6 +144,25 @@ test('user creation requires mobile number', async () => {
 
   assert.equal(response.statusCode, 400);
   assert.equal(response.body.error.message, 'Mobile number is required');
+});
+
+test('user creation without a password stores an unknown credential and reports when email is unavailable', async () => {
+  let saved;
+  User.create = async (data) => { saved = data; return { ...data, status: 'active' }; };
+  const response = res();
+  await createUser({ user: { role: 'admin' }, body: { name: 'Person', email: 'person@example.com', phone: '1234567890', role: 'director' } }, response);
+  assert.equal(response.statusCode, 201);
+  assert.equal(await verifyPassword('', saved.passwordHash), false);
+  assert.equal(response.body.meta.welcomeEmailQueued, false);
+});
+
+test('user creation ignores a supplied password', async () => {
+  let saved;
+  User.create = async (data) => { saved = data; return { ...data, status: 'active' }; };
+  const response = res();
+  await createUser({ user: { role: 'admin' }, body: { name: 'Person', email: 'person@example.com', phone: '1234567890', role: 'director', password: 'supplied-password' } }, response);
+  assert.equal(response.statusCode, 201);
+  assert.equal(await verifyPassword('supplied-password', saved.passwordHash), false);
 });
 
 test('cannot promote a user into a second admin', async () => {

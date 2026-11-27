@@ -447,10 +447,12 @@ const UsersPage = () => {
                             View Team
                           </Link>
                         )}
-                        <Button size="sm" variant="outline-primary" type="button" onClick={() => openEdit(item)}>
+                        {isAdmin ? <Link className="btn btn-sm btn-outline-primary" to={`/users/${item._id}/edit`}>
+                          <IconifyIcon icon="bx:edit" className="me-1" />Edit
+                        </Link> : <Button size="sm" variant="outline-primary" type="button" onClick={() => openEdit(item)}>
                           <IconifyIcon icon="bx:edit" className="me-1" />
                           Edit
-                        </Button>
+                        </Button>}
                         <Button
                           size="sm"
                           variant={item.status === 'suspended' ? 'outline-success' : 'outline-danger'}

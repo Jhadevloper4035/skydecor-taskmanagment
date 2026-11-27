@@ -9,7 +9,7 @@ export type CreateUserPayload = {
   email: string
   phone: string
   designation?: string
-  password: string
+  department?: string
   role: UserType['role']
   manager?: string
   additionalDirectors?: string[]
@@ -37,7 +37,7 @@ type UserManagementStore = {
   deleteRole: (id: string) => Promise<void>
   fetchUsers: () => Promise<UserType[]>
   fetchHierarchyUsers: () => Promise<UserType[]>
-  createUser: (payload: CreateUserPayload) => Promise<UserType>
+  createUser: (payload: CreateUserPayload) => Promise<{ data: UserType; meta: { welcomeEmailQueued: boolean } }>
   updateUser: (id: string, patch: Omit<Partial<UserType>, 'manager'> & { manager?: string | null }) => Promise<UserType>
 }
 
@@ -115,12 +115,12 @@ export const useUserManagementStore = create<UserManagementStore>()(
       createUser: async (payload) => {
         set({ loading: true, error: undefined }, false, 'users/create:start')
         try {
-          const res = await authedFetch<{ data: UserType }>('/users', {
+          const res = await authedFetch<{ data: UserType; meta: { welcomeEmailQueued: boolean } }>('/users', {
             method: 'POST',
             body: JSON.stringify(payload),
           })
           set((state) => ({ users: [res.data, ...state.users], loading: false }), false, 'users/create:success')
-          return res.data
+          return res
         } catch (e) {
           const message = e instanceof Error ? e.message : 'Unable to create user'
           set({ loading: false, error: message }, false, 'users/create:error')
