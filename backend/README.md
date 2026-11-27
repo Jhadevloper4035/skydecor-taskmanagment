@@ -93,7 +93,7 @@ Project creation and owner-only updates accept up to 10 attachments returned by 
 
 Multipart uploads are limited to 30 requests per user and IP per 15 minutes and two concurrent requests per API process. Each request can contain up to five 10 MB files. The S3 credentials must allow `s3:DeleteObject` on the upload prefix so a failed batch can be cleaned up; cleanup failures are logged for operational follow-up. The concurrency limit applies separately to each API process.
 
-Admins can create departments from the Departments page or `POST /api/projects/departments` using a name, unique code, and an optional active director or manager. `GET /api/projects/departments` lists active departments for project creation.
+Admins can create departments from the Departments page or `POST /api/projects/departments` using a name, unique code, an optional active director or manager, and optional active team leads and team members. Selected people are assigned to that department; a person already assigned to another department must be moved from User Management first. `GET /api/projects/departments` lists active departments for project creation.
 
 With Docker:
 

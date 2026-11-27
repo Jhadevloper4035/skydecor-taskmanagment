@@ -15,8 +15,8 @@ import mongoose from 'mongoose';
 const originalFind = User.findOne;
 const originalExists = User.exists;
 const originalCreate = Department.create;
-const originals = { find: User.find, departmentFind: Department.findOne, projectFind: Project.findOne, projectList: Project.find, projectCount: Project.countDocuments, projectCreate: Project.create, milestoneCreate: Milestone.create, milestoneFindById: Milestone.findById, milestoneUpdate: Milestone.findOneAndUpdate, auditCreate: AuditLog.create, notificationUpdateOne: Notification.updateOne, notificationInsertMany: Notification.insertMany, connectionReadyState: mongoose.connection.readyState };
-afterEach(() => { User.findOne = originalFind; User.exists = originalExists; Department.create = originalCreate; User.find = originals.find; Department.findOne = originals.departmentFind; Project.findOne = originals.projectFind; Project.find = originals.projectList; Project.countDocuments = originals.projectCount; Project.create = originals.projectCreate; Milestone.create = originals.milestoneCreate; Milestone.findById = originals.milestoneFindById; Milestone.findOneAndUpdate = originals.milestoneUpdate; AuditLog.create = originals.auditCreate; Notification.updateOne = originals.notificationUpdateOne; Notification.insertMany = originals.notificationInsertMany; mongoose.connection.readyState = originals.connectionReadyState; });
+const originals = { find: User.find, updateMany: User.updateMany, departmentFind: Department.findOne, projectFind: Project.findOne, projectList: Project.find, projectCount: Project.countDocuments, projectCreate: Project.create, milestoneCreate: Milestone.create, milestoneFindById: Milestone.findById, milestoneUpdate: Milestone.findOneAndUpdate, auditCreate: AuditLog.create, notificationUpdateOne: Notification.updateOne, notificationInsertMany: Notification.insertMany, connectionReadyState: mongoose.connection.readyState };
+afterEach(() => { User.findOne = originalFind; User.exists = originalExists; Department.create = originalCreate; User.find = originals.find; User.updateMany = originals.updateMany; Department.findOne = originals.departmentFind; Project.findOne = originals.projectFind; Project.find = originals.projectList; Project.countDocuments = originals.projectCount; Project.create = originals.projectCreate; Milestone.create = originals.milestoneCreate; Milestone.findById = originals.milestoneFindById; Milestone.findOneAndUpdate = originals.milestoneUpdate; AuditLog.create = originals.auditCreate; Notification.updateOne = originals.notificationUpdateOne; Notification.insertMany = originals.notificationInsertMany; mongoose.connection.readyState = originals.connectionReadyState; });
 
 function response() {
   return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
@@ -251,7 +251,8 @@ test('project owner can update sharing only with eligible active people', async 
 
 test('admin can create a department while ordinary users cannot', async () => {
   const managerId = new mongoose.Types.ObjectId();
-  User.findOne = async () => ({ _id: managerId });
+  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: managerId, role: 'manager', department: null }]); } });
+  User.updateMany = async () => ({});
   Department.create = async (value) => ({ ...value, populate: async () => {} });
   AuditLog.create = async () => ({});
   const request = { body: { name: 'Sales', code: 'SALES', manager: String(managerId) } };
@@ -267,10 +268,11 @@ test('department creation validates manager IDs and reports duplicate codes', as
   const invalid = response();
   await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', manager: 'invalid' } }, invalid);
   assert.equal(invalid.statusCode, 400);
-  User.findOne = async () => ({ _id: new mongoose.Types.ObjectId() });
+  const managerId = new mongoose.Types.ObjectId();
+  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: managerId, role: 'manager', department: null }]); } });
   Department.create = async () => { const error = new Error('duplicate'); error.code = 11000; throw error; };
   const duplicate = response();
-  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', manager: String(new mongoose.Types.ObjectId()) } }, duplicate);
+  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', manager: String(managerId) } }, duplicate);
   assert.equal(duplicate.statusCode, 409);
 });
 
@@ -288,6 +290,38 @@ test('only admins can create a department without assigning a manager', async ()
   await createDepartment({ ...request, user: { role: 'admin', _id: new mongoose.Types.ObjectId() } }, allowed);
   assert.equal(allowed.statusCode, 201);
   assert.equal(saved.manager, undefined);
+});
+
+test('admin can create a department with team leads and team members', async () => {
+  const manager = new mongoose.Types.ObjectId();
+  const teamLead = new mongoose.Types.ObjectId();
+  const teamMember = new mongoose.Types.ObjectId();
+  let assigned;
+  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([
+    { _id: manager, role: 'manager', department: null },
+    { _id: teamLead, role: 'team-lead', department: null },
+    { _id: teamMember, role: 'sales', department: null },
+  ]); } });
+  Department.create = async (value) => ({ _id: new mongoose.Types.ObjectId(), ...value, populate: async () => {} });
+  User.updateMany = async (filter, update) => { assigned = { filter, update }; };
+  AuditLog.create = async () => ({});
+  const result = response();
+  await createDepartment({
+    user: { role: 'admin', _id: new mongoose.Types.ObjectId() },
+    body: { name: 'Sales', code: 'SALES', manager: String(manager), teamLeads: [String(teamLead)], teamMembers: [String(teamMember)] },
+  }, result);
+  assert.equal(result.statusCode, 201);
+  assert.deepEqual(assigned.filter._id.$in.map(String).sort(), [manager, teamLead, teamMember].map(String).sort());
+  assert.equal(assigned.update.department, result.body.data._id);
+});
+
+test('department creation rejects team members already assigned elsewhere', async () => {
+  const teamMember = new mongoose.Types.ObjectId();
+  User.find = () => ({ select() { return this; }, limit() { return Promise.resolve([{ _id: teamMember, role: 'sales', department: new mongoose.Types.ObjectId() }]); } });
+  const result = response();
+  await createDepartment({ user: { role: 'admin' }, body: { name: 'Sales', code: 'SALES', teamMembers: [String(teamMember)] } }, result);
+  assert.equal(result.statusCode, 400);
+  assert.equal(result.body.error.message, 'One or more people already belong to a department');
 });
 
 test('admin cannot create a project', async () => {

@@ -13,7 +13,7 @@ type Department = { _id: string; name: string; code: string; manager?: Person }
 
 const Departments = () => {
   const token = useAuthStore((state) => state.token)
-  const [managers, setManagers] = useState<Person[]>([])
+  const [people, setPeople] = useState<Person[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
@@ -30,7 +30,7 @@ const Departments = () => {
         apiFetch<{ data: Person[] }>('/projects/people', { token }),
         apiFetch<{ data: Department[]; meta: { total: number } }>(`/projects/departments?page=${page}`, { token }),
       ])
-      setManagers(people.data.filter((person) => ['director', 'manager'].includes(person.role)))
+      setPeople(people.data)
       setDepartments(departmentList.data)
       setTotal(departmentList.meta.total)
     } catch (cause) {
@@ -47,7 +47,13 @@ const Departments = () => {
     setSaving(true); setError(''); setMessage('')
     try {
       await apiFetch<{ data: Department }>('/projects/departments', {
-        method: 'POST', token, body: JSON.stringify({ name: data.get('name'), code: data.get('code'), manager: data.get('manager') }),
+        method: 'POST', token, body: JSON.stringify({
+          name: data.get('name'),
+          code: data.get('code'),
+          manager: data.get('manager'),
+          teamLeads: data.getAll('teamLeads'),
+          teamMembers: data.getAll('teamMembers'),
+        }),
       })
       form.reset()
       setMessage('Department created.')
@@ -71,7 +77,9 @@ const Departments = () => {
           <Row className="g-3">
             <Form.Group as={Col} lg={6} controlId="department-name"><Form.Label>Department name</Form.Label><Form.Control name="name" placeholder="Marketing" maxLength={120} required /></Form.Group>
             <Form.Group as={Col} lg={6} controlId="department-code"><Form.Label>Department code</Form.Label><InfoTooltip label="department code" text="Use 2–30 letters, numbers, hyphens or underscores." /><Form.Control name="code" placeholder="MARKETING" pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,29}" title="Use 2–30 letters, numbers, hyphens or underscores." maxLength={30} required /></Form.Group>
-            <Form.Group as={Col} lg={6} controlId="department-manager"><Form.Label>Department manager (optional)</Form.Label><Form.Select name="manager" defaultValue=""><option value="">No manager assigned</option>{managers.map((person) => <option key={person._id} value={person._id}>{person.name} ({person.role})</option>)}</Form.Select></Form.Group>
+            <Form.Group as={Col} lg={6} controlId="department-manager"><Form.Label>Department manager (optional)</Form.Label><Form.Select name="manager" defaultValue=""><option value="">No manager assigned</option>{people.filter((person) => ['director', 'manager'].includes(person.role)).map((person) => <option key={person._id} value={person._id}>{person.name} ({person.role})</option>)}</Form.Select></Form.Group>
+            <Form.Group as={Col} lg={6} controlId="department-team-leads"><Form.Label>Team leads (optional)</Form.Label><Form.Select name="teamLeads" multiple aria-label="Team leads">{people.filter((person) => person.role === 'team-lead').map((person) => <option key={person._id} value={person._id}>{person.name}</option>)}</Form.Select><Form.Text className="text-muted">Hold Ctrl or Command to select more than one.</Form.Text></Form.Group>
+            <Form.Group as={Col} lg={6} controlId="department-team-members"><Form.Label>Team members (optional)</Form.Label><Form.Select name="teamMembers" multiple aria-label="Team members">{people.filter((person) => !['admin', 'superadmin', 'director', 'manager', 'team-lead'].includes(person.role)).map((person) => <option key={person._id} value={person._id}>{person.name} ({person.role})</option>)}</Form.Select><Form.Text className="text-muted">People can belong to one department at a time.</Form.Text></Form.Group>
           </Row>
           <Button className="mt-4" type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create department'}</Button>
         </Form>
