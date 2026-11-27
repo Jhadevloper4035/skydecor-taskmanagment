@@ -1415,7 +1415,7 @@ test('created-by-me and assigned-to-me filters use the current user', async () =
   assert.ok(queries[2].$or);
 });
 
-test('deadline filter lists only open tasks before today', async () => {
+test('deadline filter lists open tasks past their exact deadline', async () => {
   let query;
   Task.find = (filter) => {
     query = filter;
@@ -1432,11 +1432,13 @@ test('deadline filter lists only open tasks before today', async () => {
     };
   };
 
+  const before = Date.now();
   await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { deadline: 'exceeded' } }, res());
+  const after = Date.now();
 
   assert.deepEqual(query.status, { $ne: 'Done' });
   assert.ok(query.dueDate.$lt instanceof Date);
-  assert.equal(query.dueDate.$lt.getHours(), 0);
+  assert.ok(query.dueDate.$lt.getTime() >= before && query.dueDate.$lt.getTime() <= after);
 });
 
 test('approval queue includes created project tasks and non-project tasks owned by the user', async () => {

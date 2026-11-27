@@ -443,7 +443,7 @@ export async function getDashboardTaskSummary(req, res) {
   const filter = Task.find(await taskQueryFor(req.user, { archivedAt: null })).cast(Task);
   const open = { $ne: ['$status', 'Done'] };
   const dueDay = { $dateToString: { date: '$dueDate', format: '%Y-%m-%d', timezone, onNull: null } };
-  const overdue = { $and: [open, { $ne: [dueDay, null] }, { $lt: [dueDay, today] }] };
+  const overdue = { $and: [open, { $eq: [{ $type: '$dueDate' }, 'date'] }, { $lt: ['$dueDate', new Date()] }] };
   const todayDue = { $and: [open, { $eq: [dueDay, today] }] };
   const ongoing = { $in: ['$status', ['In Progress', 'Review', 'Testing']] };
   const createdMonth = { $eq: [{ $dateToString: { date: '$createdAt', format: '%Y-%m', timezone, onNull: null } }, selectedMonth] };
@@ -510,10 +510,8 @@ export async function listTasks(req, res) {
     extra.assignee = req.user._id;
   }
   if (req.query.deadline === 'exceeded') {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
     extra.status = { $ne: 'Done' };
-    extra.dueDate = { $lt: today };
+    extra.dueDate = { $lt: new Date() };
   }
   if (canMonitorAllTasks(req.user) && req.query.group) {
     const users = await User.find({ status: 'active', role: req.query.group }).select('_id').limit(1000);
