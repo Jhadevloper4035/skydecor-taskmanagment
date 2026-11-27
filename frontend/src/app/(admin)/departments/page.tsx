@@ -59,7 +59,7 @@ const Departments = () => {
   return <>
     <PageMetaData title="Departments" />
     <Row className="justify-content-center"><Col xl={11} xxl={10}>
-    <PageBreadcrumb subName="Project Management" title="Departments" />
+    <PageBreadcrumb subName="User Management" title="Departments" />
     {error && <Alert variant="danger" role="alert">{error} <Button variant="link" size="sm" onClick={load}>Retry</Button></Alert>}
     {message && <Alert variant="success" role="status">{message}</Alert>}
     {loading ? <p role="status">Loading departments…</p> : <>

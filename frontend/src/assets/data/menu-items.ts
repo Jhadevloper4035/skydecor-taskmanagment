@@ -77,7 +77,6 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'bx:folder',
     label: 'Project Management',
     children: [
-      { key: 'project-departments', label: 'Departments', url: '/departments', parentKey: 'project-management', roles: ['admin'] },
       { key: 'create-project', label: 'Create Project', url: '/projects/create', parentKey: 'project-management', excludeRoles: ['admin'] },
       { key: 'create-milestone', label: 'Add Milestone', url: '/projects/milestones/create', parentKey: 'project-management', excludeRoles: ['admin'] },
       { key: 'project-tracking', label: 'Track Projects', url: '/projects', parentKey: 'project-management' },
@@ -171,7 +170,7 @@ export const MENU_ITEMS: MenuItemType[] = [
     icon: 'iconamoon:profile-circle-duotone',
     label: 'User Management',
     children: [
-
+      { key: 'user-departments', label: 'Departments', url: '/departments', parentKey: 'user-management', roles: ['admin'] },
       {
         key: 'users-list',
         label: 'All Users',
