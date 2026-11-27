@@ -70,3 +70,34 @@ export function buildPasswordResetEmail(code) {
 </body></html>`;
   return { text, html, attachments: [logoAttachment()] };
 }
+
+export function buildNotificationEmail({ title, body, category, actionUrl, actionLabel }) {
+  const lines = String(body || '').split(/\r?\n/);
+  const message = lines.map((line) => {
+    const meet = line.match(/^Google Meet:\s*(\S+)\s*$/);
+    if (meet) {
+      try {
+        const url = new URL(meet[1]);
+        if (url.protocol === 'https:' && url.hostname === 'meet.google.com' && !url.username && !url.password) {
+          return `Google Meet: <a href="${escapeHtml(url.href)}" style="color:#087bb9;">${escapeHtml(url.href)}</a>`;
+        }
+      } catch { /* Render invalid links as plain text. */ }
+    }
+    return escapeHtml(line);
+  }).join('<br>');
+  const text = `${title}\n\n${body || ''}\n\n${actionLabel}: ${actionUrl}`;
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head>
+<body style="margin:0;padding:0;background:#edf2f7;font-family:Arial,Helvetica,sans-serif;color:#1e3145;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#edf2f7;"><tr><td align="center" style="padding:28px 12px;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;">
+      <tr><td align="center" style="background:#1f3042;padding:24px 28px;"><img src="cid:${LOGO_CID}" width="180" alt="Skydecor" style="display:block;width:180px;max-width:100%;height:auto;margin:0 auto;color:#ffffff;font-weight:bold;"></td></tr>
+      <tr><td style="padding:32px 28px 12px;"><p style="margin:0 0 12px;color:#1683c5;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;">${category === 'task' ? 'Task notification' : 'Meeting notification'}</p><h1 style="margin:0;color:#1c3044;font-size:25px;line-height:1.3;">${escapeHtml(title)}</h1></td></tr>
+      <tr><td style="padding:12px 28px 0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e1e9f0;"><tr><td style="padding:18px;color:#38566d;font-size:15px;line-height:1.7;overflow-wrap:anywhere;">${message}</td></tr></table></td></tr>
+      <tr><td style="padding:26px 28px 32px;"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:14px 24px;background:#087bb9;color:#ffffff;font-size:15px;font-weight:bold;text-decoration:none;border-radius:6px;">${escapeHtml(actionLabel)}</a></td></tr>
+      <tr><td style="padding:20px 28px;background:#f8fafc;color:#738294;font-size:12px;line-height:1.6;">This is an automated message from Skydecor Task Management. Sign in to view the latest details.</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+  return { text, html, attachments: [logoAttachment()] };
+}

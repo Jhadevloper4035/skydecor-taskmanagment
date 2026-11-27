@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
-import { createMeeting, listMeetings } from '../src/controllers/meeting.controller.js';
+import { listMeetings, rescheduleMeeting } from '../src/controllers/meeting.controller.js';
 import { Meeting } from '../src/models/meeting.model.js';
 import { User } from '../src/models/user.model.js';
+import { meetingRouter } from '../src/routes/meeting.routes.js';
+import { projectRouter } from '../src/routes/project.routes.js';
 
 function response() {
   return {
@@ -20,32 +22,34 @@ function response() {
   };
 }
 
-test('an active user can schedule a future meeting without a lead', async () => {
-  const userId = new mongoose.Types.ObjectId();
+test('new meetings can only be scheduled through project routes', () => {
+  const hasPost = (router, path) => router.stack.some((layer) => layer.route?.path === path && layer.route.methods.post);
+  assert.equal(hasPost(meetingRouter, '/'), false);
+  assert.equal(hasPost(meetingRouter, '/:id/follow-up'), false);
+  assert.equal(hasPost(projectRouter, '/:id/meetings'), true);
+});
+
+test('each reschedule gives the reminder a new version even when returning to the same time', async () => {
+  const owner = new mongoose.Types.ObjectId();
+  const firstTime = new Date(Date.now() + 3600000);
+  const meeting = new Meeting({ title: 'Review', organizer: owner, startAt: firstTime, reminderVersion: 'original', reminderSentAt: new Date(), history: [] });
+  const originalFind = Meeting.findOne;
   const originalSave = Meeting.prototype.save;
   const originalPopulate = Meeting.prototype.populate;
-  let saved;
-  Meeting.prototype.save = async function save() { saved = this; };
+  Meeting.findOne = async () => meeting;
+  Meeting.prototype.save = async function save() { return this; };
   Meeting.prototype.populate = async function populate() { return this; };
-
   try {
-    const res = response();
-    await createMeeting({
-      user: { _id: userId, role: 'sales', name: 'Aarav Singh', timezone: 'Asia/Kolkata' },
-      body: {
-        title: 'Dealer laminate review',
-        externalAttendee: 'Kohli Interiors',
-        startAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-        durationMinutes: 45,
-      },
-    }, res);
-
-    assert.equal(res.statusCode, 201);
-    assert.equal(saved.status, 'SCHEDULED');
-    assert.equal(saved.organizer.toString(), userId.toString());
-    assert.equal(saved.externalAttendee, 'Kohli Interiors');
-    assert.equal(saved.lead, undefined);
+    const request = { user: { _id: owner, role: 'sales' }, params: { id: String(meeting._id) } };
+    await rescheduleMeeting({ ...request, body: { startAt: new Date(firstTime.getTime() + 60000).toISOString() } }, response());
+    const nextVersion = meeting.reminderVersion;
+    assert.notEqual(nextVersion, 'original');
+    assert.equal(meeting.reminderSentAt, undefined);
+    await rescheduleMeeting({ ...request, body: { startAt: firstTime.toISOString() } }, response());
+    assert.notEqual(meeting.reminderVersion, nextVersion);
+    assert.notEqual(meeting.reminderVersion, 'original');
   } finally {
+    Meeting.findOne = originalFind;
     Meeting.prototype.save = originalSave;
     Meeting.prototype.populate = originalPopulate;
   }
@@ -78,6 +82,7 @@ test('a manager sees meetings across their direct team', async () => {
     const res = response();
     await listMeetings({ user: { _id: managerId, role: 'manager' }, query: {} }, res);
 
+    assert.equal(query.$and[0].project, null);
     assert.deepEqual(query.$and[1].$or, [
       { organizer: { $in: [managerId, teamLeadId, memberId] } },
       { attendees: { $in: [managerId, teamLeadId, memberId] } },

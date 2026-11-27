@@ -58,6 +58,11 @@ const userSchema = new mongoose.Schema(
       enum: USER_STATUSES,
       default: 'active',
     },
+    department: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null,
+    },
     manager: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

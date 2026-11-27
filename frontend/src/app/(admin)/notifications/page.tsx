@@ -21,6 +21,7 @@ type AppNotification = {
   metadata?: {
     taskId?: string
     meetingId?: string
+    projectId?: string
     type?: string
     fromName?: string
     fromRole?: string
@@ -95,7 +96,7 @@ const NotificationsPage = () => {
           <div className="d-flex align-items-center justify-content-between gap-3 mb-3">
             <div>
               <h4 className="card-title mb-1">Notifications</h4>
-              <div className="text-muted fs-13">Keep up with task updates and decisions.</div>
+
             </div>
             <div className="d-flex align-items-center gap-2">
               <Badge bg={unreadCount ? 'danger' : 'success'}>{unreadCount} unread</Badge>
@@ -139,6 +140,8 @@ const NotificationsPage = () => {
                         {!isRead && <Button size="sm" variant="outline-secondary" onClick={() => markNotificationsRead([item._id])} disabled={markingRead}>Mark read</Button>}
                         {item.metadata?.taskId ? (
                           <Link to={`/tasks/${item.metadata.taskId}`} className="btn btn-sm btn-primary text-nowrap">Open task</Link>
+                        ) : item.metadata?.projectId ? (
+                          <Link to={`/projects/${item.metadata.projectId}`} className="btn btn-sm btn-primary text-nowrap">Open project</Link>
                         ) : item.metadata?.meetingId ? (
                           <Link to="/meetings" className="btn btn-sm btn-primary text-nowrap">Open meeting</Link>
                         ) : null}

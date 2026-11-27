@@ -1,4 +1,5 @@
 import { buildApiUrl } from '@/helpers/apiUrl'
+import { withRefreshLock } from '@/helpers/refreshLock'
 import type { AuthSessionType, UserType } from '@/types/auth'
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
@@ -32,6 +33,28 @@ const emptyAuth = {
 }
 
 let refreshPromise: Promise<AuthSessionType> | undefined
+let sharedVersion = 0
+let sharedSession: AuthSessionType | undefined
+let signedOut = false
+let channel: BroadcastChannel | undefined
+try {
+  if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel('skydecor-auth-session')
+} catch {
+  // Tabs can still serialize refreshes if messaging is unavailable.
+}
+const versionKey = 'skydecor-auth-session-version'
+
+function publishSession(session: AuthSessionType) {
+  if (!channel) return
+  try {
+    const stored = Number(localStorage.getItem(versionKey)) || 0
+    sharedVersion = Math.max(Date.now(), stored + 1, sharedVersion + 1)
+    localStorage.setItem(versionKey, String(sharedVersion))
+    channel.postMessage({ version: sharedVersion, session })
+  } catch {
+    // Refreshes remain serialized if cross-tab storage is unavailable.
+  }
+}
 
 export const useAuthStore = create<AuthStore>()(
   devtools(
@@ -40,6 +63,7 @@ export const useAuthStore = create<AuthStore>()(
       loading: true,
       setSession: (session) => set({ user: session.user, token: session.accessToken || session.token, loading: false, error: undefined }, false, 'auth/setSession'),
       login: async (identifier, password) => {
+        signedOut = false
         set({ loading: true, error: undefined }, false, 'auth/login:start')
         try {
           const response = await fetch(buildApiUrl('/auth/login'), {
@@ -61,18 +85,25 @@ export const useAuthStore = create<AuthStore>()(
       refresh: async () => {
         if (refreshPromise) return refreshPromise
         set({ loading: true }, false, 'auth/refresh:start')
+        const initialVersion = sharedVersion
         refreshPromise = (async () => {
           try {
-            const response = await fetch(buildApiUrl('/auth/refresh'), {
-              method: 'POST',
-              credentials: 'include',
+            return await withRefreshLock(async (signal) => {
+              if (signedOut) throw new Error('Please sign in again')
+              if (sharedSession && sharedVersion > initialVersion) return sharedSession
+              const response = await fetch(buildApiUrl('/auth/refresh'), {
+                method: 'POST',
+                credentials: 'include',
+                signal,
+              })
+              const res = await response.json().catch(() => ({}))
+              if (!response.ok) throw new Error(res.error?.message || 'Please sign in again')
+              if (signedOut) throw new Error('Please sign in again')
+              get().setSession(res.data)
+              sharedSession = res.data
+              publishSession(res.data)
+              return res.data
             })
-            const res = await response.json().catch(() => ({}))
-
-            if (!response.ok) throw new Error(res.error?.message || 'Please sign in again')
-
-            get().setSession(res.data)
-            return res.data
           } catch (e) {
             get().clearSession()
             throw e
@@ -103,17 +134,31 @@ export const useAuthStore = create<AuthStore>()(
           throw e
         }
       },
-      clearSession: () => set(emptyAuth, false, 'auth/clearSession'),
+      clearSession: () => { sharedSession = undefined; set(emptyAuth, false, 'auth/clearSession') },
       logout: async () => {
+        signedOut = true
         const token = get().token
-        await fetch(buildApiUrl('/auth/logout'), {
+        const sendLogout = (signal?: AbortSignal) => fetch(buildApiUrl('/auth/logout'), {
           method: 'POST',
           credentials: 'include',
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        }).catch(() => {})
+          signal,
+        })
+        await withRefreshLock(sendLogout).catch(() => sendLogout().catch(() => {}))
         get().clearSession()
       },
     }),
     { name: 'AuthStore' },
   ),
 )
+
+if (channel) channel.onmessage = (event: MessageEvent<{ version: number; session: AuthSessionType }>) => {
+  const { version, session } = event.data || {}
+  const current = useAuthStore.getState()
+  if (signedOut || !Number.isSafeInteger(version) || version <= sharedVersion || !session?.user?._id || !(session.accessToken || session.token)) return
+  if (current.user && current.user._id !== session.user._id) return
+  if (!current.user && !refreshPromise) return
+  sharedVersion = version
+  sharedSession = session
+  current.setSession(session)
+}

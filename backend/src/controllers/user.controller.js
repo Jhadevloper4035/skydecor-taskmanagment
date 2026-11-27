@@ -1,4 +1,5 @@
 import { User } from '../models/user.model.js';
+import { Department } from '../models/department.model.js';
 import { descendantIds } from '../services/hierarchy.service.js';
 import { hashPassword } from '../services/password.service.js';
 import { queueWelcomeEmail } from '../services/notification.service.js';
@@ -12,7 +13,7 @@ import { revokeAllSessions } from '../services/auth-session.service.js';
 
 const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
-const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone'];
+const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone', 'department'];
 const MAX_MANAGER_TEAM_SIZE = 20;
 
 function stripPassword(body) {
@@ -76,7 +77,7 @@ async function additionalDirectorError(directorIds, role) {
 
 async function managerScopeError(actor, role, managerId, additionalDirectors = []) {
   if (actor?.role === 'director') {
-    if (PRIVILEGED_ROLES.includes(role) || role === 'director') return 'Directors can manage only their managers and team members';
+    if (PRIVILEGED_ROLES.includes(role) || role === 'superadmin' || role === 'director') return 'Directors can manage only their managers and team members';
     if (role === 'manager') {
       return String(managerId) === String(actor._id) || additionalDirectors.includes(String(actor._id)) ? '' : 'Managers must report to their director';
     }
@@ -92,7 +93,7 @@ async function managerScopeError(actor, role, managerId, additionalDirectors = [
   }
 
   if (actor?.role !== 'manager') return '';
-  if (PRIVILEGED_ROLES.includes(role) || role === 'manager') return 'Managers can manage only their team leads and team members';
+  if (PRIVILEGED_ROLES.includes(role) || role === 'superadmin' || role === 'manager') return 'Managers can manage only their team leads and team members';
   if (role === 'team-lead') return String(managerId) === String(actor._id) ? '' : 'Team leads must report to their manager';
   if (!managerId) return 'Team members must be assigned to one of your team leads';
 
@@ -309,9 +310,17 @@ export async function listUsers(req, res) {
     return res.json({ data: users });
   }
 
+  const page = Number(req.query?.page ?? 1);
+  const limit = Number(req.query?.limit ?? 50);
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger((page - 1) * limit)) {
+    return res.status(400).json({ error: { message: 'Enter a valid page and a limit between 1 and 100' } });
+  }
   const filter = {};
-  const users = await User.find(filter).sort({ createdAt: -1 }).limit(50);
-  res.json({ data: users });
+  const [users, total] = await Promise.all([
+    User.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
+    User.countDocuments(filter),
+  ]);
+  return res.json({ data: users, meta: { page, limit, total } });
 }
 
 export async function listHierarchyUsers(req, res) {
@@ -344,6 +353,11 @@ export async function getUser(req, res) {
 export async function updateUser(req, res) {
   if (req.body?.password !== undefined) return res.status(400).json({ error: { message: 'Use the administrator password action to change passwords' } });
   const update = allowedUserUpdate(stripPassword(req.body));
+  if (update.department !== undefined) {
+    if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
+    if (update.department !== null && (typeof update.department !== 'string' || !mongoose.isValidObjectId(update.department))) return res.status(400).json({ error: { message: 'Select a valid department' } });
+    if (update.department !== null && !(await Department.exists({ _id: update.department, status: 'active' }))) return res.status(400).json({ error: { message: 'Select an active department' } });
+  }
   if (typeof update.role === 'string') update.role = update.role.trim().toLowerCase();
   if (update.role === 'superadmin') {
     return res.status(400).json({ error: { message: 'This role is no longer available' } });
@@ -352,6 +366,15 @@ export async function updateUser(req, res) {
 
   if (!currentUser) {
     return res.status(404).json({ error: { message: 'User not found' } });
+  }
+  const currentScopeError = await managerScopeError(
+    req.user,
+    currentUser.role,
+    currentUser.manager,
+    (currentUser.additionalDirectors || []).map(String),
+  );
+  if (currentScopeError) {
+    return res.status(403).json({ error: { message: currentScopeError } });
   }
   if (update.role === 'admin' && currentUser.role !== 'admin') {
     return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
@@ -422,7 +445,10 @@ export async function updateUser(req, res) {
   }
 
   if (!suppliedReportingTo && (update.manager !== undefined || update.additionalDirectors !== undefined)) {
-    update.reportingTo = [...new Set([update.manager, ...(additionalDirectors || [])])];
+    const previousManagers = new Set([currentUser.manager, ...(currentUser.additionalDirectors || [])].filter(Boolean).map(String));
+    const otherReports = (reportingTo || []).filter((id) => !previousManagers.has(id));
+    update.reportingTo = cleanReportingTo([managerId, ...(additionalDirectors || []), ...otherReports], currentUser._id);
+    if (update.reportingTo.length > 10) return res.status(400).json({ error: { message: 'A user can report to at most 10 people' } });
   }
 
   const managerChangeError = await managerCanChange(currentUser, update);
@@ -446,6 +472,10 @@ export async function updateUser(req, res) {
     await revokeAllSessions(user._id);
     await PasswordResetOtp.deleteMany({ user: user._id });
     await recordAudit('user', user._id, 'account-locked', req.user._id, 'Account access disabled');
+  }
+
+  if (update.department !== undefined && String(currentUser.department || '') !== String(update.department || '')) {
+    await recordAudit('user', user._id, 'department-changed', req.user._id, 'User department assignment changed');
   }
 
   return res.json({ data: user });

@@ -22,7 +22,7 @@ type TaskActivity = { _id: string; type: string; actor?: string | TaskUser; deta
 type TaskAssignment = { _id: string; action: string; actor?: string | TaskUser; assignee?: string | TaskUser; previousAssignee?: string | TaskUser; createdAt?: string }
 type TaskReviewRejection = { comment: string; rejectedBy?: string | TaskUser; rejectedAt?: string }
 type TaskReviewSubmission = { _id: string; description: string; attachments?: TaskAttachment[]; submittedBy?: string | TaskUser; submittedAt?: string; decision?: 'pending' | 'approved' | 'declined'; decisionComment?: string; decidedBy?: string | TaskUser; decidedAt?: string }
-type WorkReference = { _id: string; name?: string; code?: string; dueDate?: string }
+type WorkReference = { _id: string; name?: string; code?: string; dueDate?: string; owner?: string | TaskUser }
 
 type Task = {
   _id: string
@@ -224,23 +224,27 @@ const TaskDetail = () => {
 
   const canAddTaskNote = Boolean(
     task
+    && currentUser?.role !== 'admin'
     && task.status !== 'Review'
     && task.status !== 'Done'
-    && (currentUser?.role === 'admin'
-      || [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
-        .some((person) => personId(person) === currentUser?._id)),
+    && [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
+      .some((person) => personId(person) === currentUser?._id),
   )
   const canEditTask = Boolean(
     task
+    && currentUser?.role !== 'admin'
     && task.status !== 'Done'
-    && (currentUser?.role === 'admin'
-      || [task.createdBy, task.accountableOwner].some((person) => personId(person) === currentUser?._id)),
+    && [task.createdBy, task.accountableOwner].some((person) => personId(person) === currentUser?._id),
   )
-  const canSubmitForReview = Boolean(task && task.status !== 'Review' && task.status !== 'Done' && personId(task.assignee) === currentUser?._id)
+  const latestSubmission = task?.reviewSubmissions?.[task.reviewSubmissions.length - 1]
+  const hasPendingSubmission = Boolean(latestSubmission && (!latestSubmission.decision || latestSubmission.decision === 'pending'))
+  const canSubmitForReview = Boolean(currentUser?.role !== 'admin' && task && task.status !== 'Done' && (task.status !== 'Review' || !hasPendingSubmission) && personId(task.assignee) === currentUser?._id)
   const canApprove = Boolean(
     task
+    && currentUser?.role !== 'admin'
     && task.status === 'Review'
-    && personId(task.accountableOwner) === currentUser?._id,
+    && hasPendingSubmission
+    && personId(task.project ? task.createdBy : task.accountableOwner) === currentUser?._id,
   )
   const latestReviewRejection = task?.reviewRejections?.length
     ? task.reviewRejections[task.reviewRejections.length - 1]
@@ -533,10 +537,12 @@ const TaskDetail = () => {
               <Card>
                 <CardBody>
                   <h4 className="card-title mb-2">Completion approval</h4>
-                  {task.status === 'Review' ? (
+                  {task.status === 'Review' && !hasPendingSubmission ? (
+                    <Alert variant="warning" className="py-2 fs-13">The assignee must submit the completed work before it can be reviewed.</Alert>
+                  ) : task.status === 'Review' ? (
                     <div className="text-muted fs-13 mb-3">Submitted by {personName(task.submittedForReviewBy)} {task.submittedForReviewAt ? `on ${dateText(task.submittedForReviewAt)}` : ''}.</div>
                   ) : (
-                    <div className="text-muted fs-13 mb-3">The assignee submits completed work, then the accountable owner approves it before it can be marked done.</div>
+                    <div className="text-muted fs-13 mb-3">The assignee submits completed work for {task.project ? 'task creator' : 'accountable owner'} approval.</div>
                   )}
                   {task.status !== 'Review' && task.status !== 'Done' && latestReviewRejection && (
                     <Alert variant="warning" className="py-2 fs-13">

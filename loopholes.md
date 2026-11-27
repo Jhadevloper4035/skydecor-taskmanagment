@@ -1,0 +1,33 @@
+**I would hold deployment until the failing tests and the high-priority workflow gaps below are resolved.** This review found concrete issues in the current working tree; it cannot establish that every possible loophole has been found.
+
+### High priority
+
+1. **Backend tests fail, blocking the deployment pipeline.** Two of 25 test files fail: project authorization and task controller. The failures concern expected notification recipients. The implementation uses an outbox, so the tests and actual delivery behavior need to be reconciled and verified—not merely changed to pass. See [project tests](/home/navroj/absteras/attandance-mangement/backend/test/project.authorization.test.js:562) and [task tests](/home/navroj/absteras/attandance-mangement/backend/test/task.controller.test.js:1699).
+
+2. **Email reminders can get stuck behind undeliverable records.** The worker selects the oldest 100 deliveries, but skips inactive users or users without email without changing those records. If enough such records accumulate, later emails never get processed. [Notification worker](/home/navroj/absteras/attandance-mangement/backend/src/services/notification.service.js:191)
+
+3. **Reporting relationships can be lost during user edits.** Updating additional directors without also sending the primary manager rebuilds `reportingTo` without the existing manager. That can change hierarchy-based visibility and permissions. [User controller](/home/navroj/absteras/attandance-mangement/backend/src/controllers/user.controller.js:433)
+
+4. **Project meetings cannot be rescheduled or cancelled through their project routes.** Also, only the organizer can complete a meeting. If that organizer is removed from the project, nobody else can complete it and add minutes. [Project meeting routes](/home/navroj/absteras/attandance-mangement/backend/src/routes/project.routes.js:39), [completion authorization](/home/navroj/absteras/attandance-mangement/backend/src/controllers/project-meeting.controller.js:76)
+
+5. **Dashboard figures can omit older work and future meetings.** Dashboard task calculations use a response capped at 100 records for most roles and 1,000 for directors. Meeting lists return the oldest 200 first, so enough historical meetings can hide future ones. Use server-side aggregates and paginated or explicitly upcoming lists. [Task limit](/home/navroj/absteras/attandance-mangement/backend/src/controllers/task.controller.js:470), [meeting limit](/home/navroj/absteras/attandance-mangement/backend/src/controllers/meeting.controller.js:126), [dashboard requests](/home/navroj/absteras/attandance-mangement/frontend/src/app/(admin)/dashboard/sales/page.tsx:53)
+
+6. **Refresh-token reuse handling has a concurrency gap.** Reuse detection revokes active sessions before the first refresh necessarily creates its replacement. A simultaneous reuse can therefore leave that replacement active. Concurrent browser tabs can also trigger reuse handling and revoke legitimate sessions. This race needs a concurrency test and an atomic solution. [Session rotation](/home/navroj/absteras/attandance-mangement/backend/src/services/auth-session.service.js:55)
+
+7. **Password changes have a small access-token invalidation gap.** Tokens issued in the same second as a password change can pass the timestamp comparison until they expire. Rotate the session version during password changes and resets, as the administrator reset already does. [Password update](/home/navroj/absteras/attandance-mangement/backend/src/controllers/auth.controller.js:184), [authentication check](/home/navroj/absteras/attandance-mangement/backend/src/middleware/auth.middleware.js:21)
+
+### Workflow and operational gaps
+
+8. **Milestone review can be blocked unnecessarily.** An owner is not counted as an eligible reviewer unless also listed as a collaborator. A project with an owner and one collaborator can therefore prevent that collaborator from submitting work. The reviewer policy needs to be agreed and consistently enforced. [Approver check](/home/navroj/absteras/attandance-mangement/backend/src/controllers/project.controller.js:47)
+
+9. **Milestone correction notes are saved but not shown in the project view.** The submitter receives a generic returned-for-correction notice without the reviewer’s reason on that screen. The approval update also checks only the `review` status after reading the submission, leaving a possible concurrent decline-and-resubmit race. [Decline handling](/home/navroj/absteras/attandance-mangement/backend/src/controllers/project.controller.js:403), [approval update](/home/navroj/absteras/attandance-mangement/backend/src/controllers/project.controller.js:388), [project view](/home/navroj/absteras/attandance-mangement/frontend/src/app/(admin)/projects/page.tsx:173)
+
+10. **The administrator user list stops at 50 records.** There is no pagination in that endpoint, so older users can disappear from normal administration as the organization grows. [User list](/home/navroj/absteras/attandance-mangement/backend/src/controllers/user.controller.js:305)
+
+11. **Service monitoring does not establish that every required service is functioning.** The monitoring endpoint exposes useful database and notification information, but it does not independently establish worker liveness or object-storage availability. Define the services and alert owners, then verify failure detection and recovery. [Monitoring routes](/home/navroj/absteras/attandance-mangement/backend/src/routes/notification.routes.js:20)
+
+12. **The current admin policy conflicts with an earlier decision.** Current task and project code gives Admin read-only access, while the earlier recorded decision was that one Admin manages everything. Confirm which policy is intended before deployment and apply it consistently in the backend and UI. [Task routes](/home/navroj/absteras/attandance-mangement/backend/src/routes/task.routes.js:28)
+
+**Verification:** backend syntax checks, frontend lint, and the frontend production build passed. The backend test suite passed 23 of 25 test files. I did not verify live SMTP delivery, object storage, production data, or authenticated browser workflows.
+
+The working tree contains many modified and untracked files, including meeting and reminder implementation files. A Git-based deployment will include them only when they are added to the deployed commit. I made no source changes during this review.

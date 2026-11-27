@@ -45,6 +45,7 @@ const emptyEditForm = {
   email: '',
   phone: '',
   designation: '',
+  department: '',
   role: 'sales' as UserType['role'],
   manager: '',
   additionalDirectors: [] as string[],
@@ -81,6 +82,7 @@ const UsersPage = () => {
   const [statusFilter, setStatusFilter] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
   const isManager = user?.role === 'manager'
   const isDirector = user?.role === 'director'
   const isAdmin = user?.role === 'admin'
@@ -100,17 +102,19 @@ const UsersPage = () => {
   }, [isManager, user, users])
 
   const visibleUsers = useMemo(() => {
-    const departmentManager = departments.find((item) => item._id === departmentFilter)?.manager
-    const departmentManagerId = typeof departmentManager === 'string' ? departmentManager : departmentManager?._id
     const query = searchQuery.trim().toLowerCase()
     return users.filter((item) => (
       (!roleFilter || item.role === roleFilter)
       && (!managerFilter || isInManagerBranch(item, managerFilter, users))
-      && (!departmentManagerId || isInManagerBranch(item, departmentManagerId, users))
+      && (!departmentFilter || item.department === departmentFilter)
       && (!statusFilter || item.status === statusFilter)
       && (!query || [item.name, item.email, item.phone, item.designation, item.role].filter(Boolean).some((value) => String(value).toLowerCase().includes(query)))
     ))
-  }, [departmentFilter, departments, managerFilter, roleFilter, searchQuery, statusFilter, users])
+  }, [departmentFilter, managerFilter, roleFilter, searchQuery, statusFilter, users])
+  const totalPages = Math.max(1, Math.ceil(visibleUsers.length / 50))
+  const currentPage = Math.min(page, totalPages)
+  const pageUsers = visibleUsers.slice((currentPage - 1) * 50, currentPage * 50)
+  useEffect(() => { setPage(1) }, [departmentFilter, managerFilter, roleFilter, searchQuery, statusFilter])
 
   const userStats = useMemo(() => ({
     total: users.length,
@@ -215,12 +219,14 @@ const UsersPage = () => {
   }
 
   const openEdit = (item: UserType) => {
+    setError('')
     setEditingUser(item)
     setEditForm({
       name: item.name,
       email: item.email,
       phone: item.phone || '',
       designation: item.designation || '',
+      department: item.department || '',
       role: item.role,
       manager: item.manager || '',
       additionalDirectors: item.additionalDirectors || [],
@@ -270,7 +276,10 @@ const UsersPage = () => {
       timezone: editForm.timezone.trim() || 'UTC',
     }
 
-    if (isAdmin) patch.reportingTo = editForm.reportingTo
+    if (isAdmin) {
+      patch.reportingTo = editForm.reportingTo
+      if (editForm.department !== (editingUser.department || '')) patch.department = editForm.department || null
+    }
 
     if (await updateUser(editingUser._id, patch)) {
       closeEdit()
@@ -293,7 +302,7 @@ const UsersPage = () => {
       <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
         <div>
           <h4 className="mb-1">{pageTitle}</h4>
-          <p className="text-muted mb-0">Find people quickly, keep access current, and manage reporting lines.</p>
+
         </div>
         {isAdmin && (
           <Link to="/users/create" className="btn btn-primary text-nowrap">
@@ -330,7 +339,7 @@ const UsersPage = () => {
             <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
               <div>
                 <h5 className="mb-0">Find users</h5>
-                <div className="text-muted fs-13">Use one or more filters to narrow the directory.</div>
+
               </div>
             </div>
             <Row className="g-3 align-items-end">
@@ -384,7 +393,7 @@ const UsersPage = () => {
           <div className="d-flex justify-content-between align-items-center pt-1 mb-3">
             <div>
               <h5 className="mb-0">Users directory</h5>
-              <div className="text-muted fs-13">{visibleUsers.length} user{visibleUsers.length === 1 ? '' : 's'} shown</div>
+              <div className="text-muted fs-13">{visibleUsers.length} user{visibleUsers.length === 1 ? '' : 's'} found</div>
             </div>
             {loading && users.length ? <Spinner className="spinner-border-sm" tag="span" /> : null}
           </div>
@@ -411,12 +420,13 @@ const UsersPage = () => {
                     </td>
                   </tr>
                 )}
-                {visibleUsers.map((item) => (
+                {pageUsers.map((item) => (
                   <tr key={item._id}>
                     <td>
                       <div className="fw-medium">{item.name}</div>
                       <div className="text-muted fs-13">{item.email}</div>
                       <div className="text-muted fs-13">{item.phone || 'Mobile not added'}</div>
+                      <div className="text-muted fs-13">{departments.find((department) => department._id === item.department)?.name || (item.department ? 'Inactive department' : 'No department assigned')}</div>
                     </td>
                     <td>
                       <Badge bg={roleBadge(item.role)}>{item.role}</Badge>
@@ -466,6 +476,7 @@ const UsersPage = () => {
               </tbody>
             </Table>
           </div>
+          {totalPages > 1 && <div className="d-flex align-items-center justify-content-end gap-2 mt-3"><Button variant="outline-secondary" size="sm" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</Button><span>Page {currentPage} of {totalPages}</span><Button variant="outline-secondary" size="sm" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Next</Button></div>}
         </CardBody>
       </Card>
 
@@ -475,6 +486,7 @@ const UsersPage = () => {
             <Modal.Title>Edit User Information</Modal.Title>
           </Modal.Header>
           <Modal.Body>
+            {error && <Alert variant="danger" role="alert">{error}</Alert>}
             <Form.Group className="mb-3">
               <Form.Label>Name</Form.Label>
               <Form.Control required value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} />
@@ -491,6 +503,15 @@ const UsersPage = () => {
               <Form.Label>Designation</Form.Label>
               <Form.Control value={editForm.designation} onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Finance Controller" />
             </Form.Group>
+            {isAdmin && <Form.Group className="mb-3" controlId="edit-user-department">
+              <Form.Label>Department</Form.Label>
+              <Form.Select value={editForm.department} onChange={(event) => setEditForm({ ...editForm, department: event.target.value })}>
+                <option value="">No department assigned</option>
+                {editForm.department && !departments.some((department) => department._id === editForm.department) && <option value={editForm.department}>Previously assigned department (inactive)</option>}
+                {departments.map((department) => <option key={department._id} value={department._id}>{department.name} ({department.code})</option>)}
+              </Form.Select>
+              <Form.Text className="text-muted">Department assignment does not change reporting relationships or project access.</Form.Text>
+            </Form.Group>}
             <Form.Group className="mb-3">
               <Form.Label>Role</Form.Label>
               <Form.Select

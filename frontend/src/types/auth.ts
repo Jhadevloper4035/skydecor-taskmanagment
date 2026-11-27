@@ -4,6 +4,7 @@ export type UserType = {
   name: string
   phone?: string
   designation?: string
+  department?: string | null
   role: string
   manager?: string
   additionalDirectors?: string[]

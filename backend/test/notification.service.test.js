@@ -4,7 +4,10 @@ import mongoose from 'mongoose';
 import { existsSync } from 'node:fs';
 import { Notification } from '../src/models/notification.model.js';
 import { User } from '../src/models/user.model.js';
-import { buildWelcomeEmail, retryEmailNotifications, sendEmailNotifications, sendPasswordResetOtp } from '../src/services/notification.service.js';
+import { Project } from '../src/models/project.model.js';
+import { Task } from '../src/models/task.model.js';
+import { buildWelcomeEmail, queueNotificationDeliveries, retryEmailNotifications, sendEmailNotifications, sendPasswordResetOtp } from '../src/services/notification.service.js';
+import { buildNotificationEmail } from '../src/services/welcome-email.template.js';
 
 const originalUserFind = User.find;
 const originalNotificationFind = Notification.find;
@@ -36,7 +39,7 @@ test('email notification records a successful SMTP delivery for an active user',
     calls.push(args);
     return calls.length === 1
       ? { _id: 'email-notification-1', status: 'pending' }
-      : { _id: 'email-notification-1', title: 'Task updated', body: 'A task changed.', status: 'processing', deliveryAttempts: 1 };
+      : { _id: 'email-notification-1', title: 'Task updated', body: 'A task changed. <script>alert(1)</script>', metadata: { type: 'task.updated', taskId: '507f1f77bcf86cd799439011' }, status: 'processing', deliveryAttempts: 1 };
   };
   Notification.updateOne = async (filter, document) => { update = { filter, document }; };
 
@@ -51,8 +54,89 @@ test('email notification records a successful SMTP delivery for an active user',
   assert.equal(message.to, 'person@example.com');
   assert.equal(message.subject, 'Task updated');
   assert.match(message.text, /A task changed\./);
+  assert.match(message.html, /Task notification/);
+  assert.match(message.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(message.html, /<script>/);
+  assert.match(message.html, /\/tasks\/507f1f77bcf86cd799439011/);
+  assert.equal(message.attachments[0].cid, 'skydecor-welcome-logo');
+  assert.ok(existsSync(message.attachments[0].path));
   assert.equal(update.filter.status, 'processing');
   assert.equal(update.document.$set.status, 'sent');
+});
+
+test('project meeting email keeps invitation details and embeds the logo', async () => {
+  const originalExists = Project.exists;
+  let message;
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({});
+  Notification.find = () => ({ sort() { return this; }, limit() { return this; }, lean: async () => [{ _id: 'delivery', user: 'user' }] });
+  User.find = () => ({ select: async () => [{ _id: 'user', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async () => ({ _id: 'delivery', title: 'Project meeting scheduled', body: 'Review <plans>\nTime (UTC): 2026-12-01T10:00:00.000Z\nGoogle Meet: https://meet.google.com/abc-defg-hij', metadata: { type: 'project.meeting.scheduled', projectId: '507f1f77bcf86cd799439011' }, deliveryAttempts: 1 });
+  Notification.updateOne = async () => ({});
+  Project.exists = async () => true;
+  try {
+    await retryEmailNotifications({ sendMail: async (value) => { message = value; } });
+    assert.match(message.html, /Meeting notification/);
+    assert.match(message.html, /Review &lt;plans&gt;/);
+    assert.match(message.html, /href="https:\/\/meet.google.com\/abc-defg-hij"/);
+    assert.match(message.html, /\/projects\/507f1f77bcf86cd799439011/);
+    assert.match(message.text, /Time \(UTC\): 2026-12-01/);
+    assert.equal(message.attachments[0].cid, 'skydecor-welcome-logo');
+  } finally { Project.exists = originalExists; }
+});
+
+test('notification email escapes content and never links a forged meeting host', () => {
+  const email = buildNotificationEmail({ title: '<img src=x>', body: 'Google Meet: https://meet.google.com.evil.example/abc\n<script>alert(1)</script>', category: 'meeting', actionUrl: 'https://example.com/notifications', actionLabel: 'View update' });
+  assert.match(email.html, /&lt;img src=x&gt;/);
+  assert.match(email.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(email.html, /href="https:\/\/meet\.google\.com\.evil\.example/);
+});
+
+test('project meeting email is cancelled when the recipient no longer has project access', async () => {
+  const originalExists = Project.exists;
+  let sent = false;
+  let update;
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({});
+  Notification.find = () => ({ sort() { return this; }, limit() { return this; }, lean: async () => [{ _id: 'delivery', user: 'removed' }] });
+  User.find = () => ({ select: async () => [{ _id: 'removed', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async () => ({ _id: 'delivery', metadata: { type: 'project.meeting.scheduled', projectId: 'project' }, deliveryAttempts: 1 });
+  Notification.updateOne = async (_filter, value) => { update = value; };
+  Project.exists = async (filter) => { assert.equal(filter.$or[0].owner, 'removed'); return null; };
+  try {
+    await retryEmailNotifications({ sendMail: async () => { sent = true; } });
+    assert.equal(sent, false);
+    assert.equal(update.$set.status, 'cancelled');
+  } finally { Project.exists = originalExists; }
+});
+
+test('task reminder email is cancelled if the task is no longer eligible', async () => {
+  const originalExists = Task.exists;
+  let update;
+  let sent = false;
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({});
+  Notification.find = () => ({ sort() { return this; }, limit() { return this; }, lean: async () => [{ _id: 'delivery', user: 'user' }] });
+  User.find = () => ({ select: async () => [{ _id: 'user', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async () => ({ _id: 'delivery', metadata: { type: 'task.deadline-reminder', taskId: 'task', assigneeId: 'user', expectedDueAt: new Date(Date.now() + 60000) }, deliveryAttempts: 1 });
+  Notification.updateOne = async (_filter, value) => { update = value; };
+  Task.exists = async (filter) => { assert.deepEqual(filter.status.$nin, ['Review', 'Done']); return null; };
+  try {
+    await retryEmailNotifications({ sendMail: async () => { sent = true; } });
+    assert.equal(sent, false);
+    assert.equal(update.$set.status, 'cancelled');
+  } finally { Task.exists = originalExists; }
+});
+
+test('project meeting invitation link is kept in the email delivery, not the in-app notification', async () => {
+  let inApp;
+  let email;
+  Notification.updateOne = async (_filter, update) => { inApp = update.$setOnInsert; };
+  User.find = () => ({ select: async () => [{ _id: 'user', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async (_filter, update) => { email = update.$setOnInsert; return email; };
+  await queueNotificationDeliveries(['user'], { title: 'Meeting', body: 'Open project', emailBody: 'https://meet.google.com/abc-defg-hij', metadata: { type: 'project.meeting.scheduled' }, idempotencyKey: 'event' });
+  assert.equal(inApp.body, 'Open project');
+  assert.match(email.body, /meet\.google\.com/);
 });
 
 test('welcome email includes account details without exposing a password', () => {
@@ -152,4 +236,42 @@ test('retry worker sends an eligible pending email delivery once', async () => {
   assert.equal(delivered, 1);
   assert.equal(sent, 1);
   assert.equal(finalUpdate.document.$set.status, 'sent');
+});
+
+test('unavailable recipients do not block later email deliveries and remain manually retryable', async () => {
+  const now = new Date('2026-11-20T10:00:00.000Z');
+  const records = Array.from({ length: 100 }, (_, index) => ({ _id: `unavailable-${index}`, user: index % 2 ? 'inactive' : 'no-email', channel: 'email', status: 'pending', deliveryAttempts: 0 }));
+  records.push({ _id: 'deliverable', user: 'active', channel: 'email', status: 'pending', deliveryAttempts: 0, title: 'Reminder', body: 'Task due' });
+  const sent = [];
+  mongoose.connection.readyState = 1;
+  Notification.updateMany = async () => ({});
+  Notification.find = (filter) => {
+    assert.deepEqual(filter.failureCode, { $ne: 'RECIPIENT_UNAVAILABLE' });
+    return { sort() { return this; }, limit(value) { assert.equal(value, 100); return this; }, lean: async () => records.filter((record) => ['pending', 'failed'].includes(record.status) && record.failureCode !== 'RECIPIENT_UNAVAILABLE').slice(0, 100).map((record) => ({ ...record })) };
+  };
+  User.find = () => ({ select: async () => [{ _id: 'active', email: 'active@example.com' }, { _id: 'no-email', email: '' }] });
+  Notification.updateOne = async (filter, update) => {
+    const record = records.find((item) => item._id === filter._id);
+    if (filter.status?.$in) {
+      assert.equal(filter.channel, 'email');
+      assert.equal(filter.deliveryAttempts, record.deliveryAttempts);
+      assert.deepEqual(filter.status.$in, ['pending', 'failed']);
+    }
+    if (filter.status === 'processing') assert.equal(record.status, 'processing');
+    Object.assign(record, update.$set);
+    if (update.$unset?.nextAttemptAt) delete record.nextAttemptAt;
+  };
+  Notification.findOneAndUpdate = async (filter) => {
+    const record = records.find((item) => item._id === filter._id);
+    record.status = 'processing';
+    record.deliveryAttempts += 1;
+    return { ...record };
+  };
+  const mailer = { sendMail: async (message) => { sent.push(message.to); } };
+
+  assert.equal(await retryEmailNotifications(mailer, now), 0);
+  assert.ok(records.slice(0, 100).every((record) => record.status === 'failed' && record.failureCode === 'RECIPIENT_UNAVAILABLE' && record.deliveryAttempts === 0));
+  assert.equal(await retryEmailNotifications(mailer, now), 1);
+  assert.deepEqual(sent, ['active@example.com']);
+  assert.equal(records[100].status, 'sent');
 });

@@ -18,11 +18,14 @@ export async function authenticate(req, res, next) {
 
   const user = await User.findById(claims.sub).select('+sessionVersion');
 
-  if (!user || user.status !== 'active' || user.role === 'superadmin' || (claims.sessionVersion || null) !== (user.sessionVersion || null) || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
+  if (!user || user.status !== 'active' || (claims.sessionVersion || null) !== (user.sessionVersion || null) || (user.passwordChangedAt && claims.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
     return next(authError(401, 'Authentication required'));
   }
 
   req.user = user;
+  if (user.role === 'superadmin' && !['/api/auth', '/api/notifications'].includes(req.baseUrl)) {
+    return next(authError(403, 'Forbidden'));
+  }
   return next();
 }
 

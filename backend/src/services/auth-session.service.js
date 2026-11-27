@@ -1,6 +1,8 @@
 import { AuthSession } from '../models/auth-session.model.js';
 import { BlockedToken } from '../models/blocked-token.model.js';
 import { ACCESS_TOKEN_TTL_SECONDS, createAccessToken, createRefreshToken, hashRefreshToken } from './token.service.js';
+import { User } from '../models/user.model.js';
+import { randomUUID } from 'node:crypto';
 
 export function createAccessTokenPair(user) {
   const accessToken = createAccessToken(user);
@@ -68,12 +70,20 @@ export async function rotateSession(refreshToken, req) {
   if (!session) {
     const reused = await AuthSession.findOne({ tokenHash }).populate('user');
     if (reused?.revokedAt && reused.user?._id) {
-      await AuthSession.updateMany({ user: reused.user._id, revokedAt: null }, { revokedAt: new Date() });
+      const sessionVersion = reused.sessionVersion || null;
+      // Invalidate the version first: a replacement created concurrently is unusable even if it is inserted later.
+      const invalidated = await User.updateOne(
+        { _id: reused.user._id, sessionVersion },
+        { $set: { sessionVersion: randomUUID() } },
+      );
+      if (invalidated.modifiedCount) {
+        await AuthSession.updateMany({ user: reused.user._id, sessionVersion, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      }
     }
     return null;
   }
 
-  if (session.user?.status !== 'active' || session.user?.role === 'superadmin' || (session.sessionVersion || null) !== (session.user?.sessionVersion || null)) {
+  if (session.user?.status !== 'active' || (session.sessionVersion || null) !== (session.user?.sessionVersion || null)) {
     return null;
   }
 

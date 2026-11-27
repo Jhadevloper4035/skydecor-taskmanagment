@@ -1,7 +1,8 @@
 import { Meeting, MEETING_TYPES } from '../models/meeting.model.js';
 import { User } from '../models/user.model.js';
-import { notifyUsers } from '../services/notification.service.js';
+import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
+import { randomUUID } from 'node:crypto';
 
 const ADMIN_ROLES = ['admin'];
 const ACTIVE_STATUSES = ['SCHEDULED', 'RESCHEDULED'];
@@ -18,6 +19,7 @@ function participantFilterFor(user) {
 }
 
 async function meetingQueryFor(user, extra = {}) {
+  extra = { ...extra, project: null };
   if (canManageAllMeetings(user)) return extra;
 
   if (!['manager', 'team-lead'].includes(user.role)) {
@@ -92,7 +94,8 @@ async function populateMeeting(meeting) {
 
 async function meetingData(meeting) {
   await populateMeeting(meeting);
-  const data = typeof meeting.toObject === 'function' ? meeting.toObject() : meeting;
+  const data = typeof meeting.toObject === 'function' ? meeting.toObject() : { ...meeting };
+  delete data.notificationOutbox;
   data.notes = await Promise.all(
     (data.notes || []).map(async (note) => ({
       ...note,
@@ -132,45 +135,37 @@ export async function listMeetings(req, res) {
   return res.json({ data: meetings });
 }
 
+export async function getMeetingDashboardSummary(req, res) {
+  const filter = Meeting.find(await meetingQueryFor(req.user)).cast(Meeting);
+  const now = new Date();
+  const timezone = req.user.timezone || 'UTC';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const [result] = await Meeting.aggregate([
+    { $match: filter },
+    { $facet: {
+      upcoming: [
+        { $match: { status: { $in: ACTIVE_STATUSES }, startAt: { $gte: now } } },
+        { $sort: { startAt: 1, _id: 1 } }, { $limit: 6 },
+        { $lookup: { from: User.collection.name, localField: 'organizer', foreignField: '_id', as: 'organizer' } },
+        { $unwind: { path: '$organizer', preserveNullAndEmptyArrays: true } },
+        { $project: { title: 1, startAt: 1, status: 1, durationMinutes: 1, externalAttendee: 1, 'organizer._id': 1, 'organizer.name': 1, 'organizer.role': 1 } },
+      ],
+      upcomingCount: [{ $match: { status: { $in: ACTIVE_STATUSES }, startAt: { $gte: now } } }, { $count: 'total' }],
+      participants: [
+        { $project: { people: { $setUnion: [{ $ifNull: ['$attendees', []] }, ['$organizer']] }, startAt: 1, status: 1 } },
+        { $group: { _id: { people: '$people', when: { $cond: [{ $and: [{ $in: ['$status', ACTIVE_STATUSES] }, { $gte: ['$startAt', now] }] }, { $cond: [{ $eq: [{ $dateToString: { date: '$startAt', format: '%Y-%m-%d', timezone } }, today] }, 'today', 'upcoming'] }, 'other'] } }, count: { $sum: 1 } } },
+      ],
+    } },
+  ]);
+  return res.json({ data: { upcoming: result.upcoming, upcomingTotal: result.upcomingCount[0]?.total || 0, participants: result.participants } });
+}
+
 export async function getMeeting(req, res) {
   const meeting = await findMeeting(req.user, req.params.id);
   if (!meeting) return res.status(404).json({ error: { message: 'Meeting not found' } });
   return res.json({ data: await meetingData(meeting) });
 }
 
-export async function createMeeting(req, res) {
-  const title = String(req.body.title || '').trim();
-  const startAt = cleanDate(req.body.startAt);
-  const durationMinutes = cleanDuration(req.body.durationMinutes);
-  if (!title || !startAt || startAt <= new Date() || !durationMinutes) {
-    return res.status(400).json({ error: { message: 'Add a title, future meeting time, and duration from 15 to 480 minutes' } });
-  }
-
-  const attendees = await validAttendees(req.user, cleanAttendeeIds(req.body.attendees));
-  if (!attendees) return res.status(400).json({ error: { message: 'You can invite only active users in your team' } });
-
-  const meeting = new Meeting({
-    title,
-    agenda: String(req.body.agenda || '').trim(),
-    meetingType: MEETING_TYPES.includes(req.body.meetingType) ? req.body.meetingType : 'in-person',
-    location: String(req.body.location || '').trim(),
-    externalAttendee: String(req.body.externalAttendee || '').trim(),
-    organizer: req.user._id,
-    attendees,
-    startAt,
-    timezone: String(req.body.timezone || req.user.timezone || 'UTC').trim(),
-    durationMinutes,
-    followUpOf: req.followUpOf,
-    history: [{ action: 'Scheduled', actor: req.user._id }],
-  });
-  await meeting.save();
-  await notifyUsers(activeRecipients(meeting, req.user._id), {
-    title: 'Meeting scheduled',
-    body: `${meeting.title} on ${meeting.startAt.toLocaleString()}`,
-    metadata: meetingMetadata('meeting.scheduled', meeting._id, req.user),
-  });
-  return res.status(201).json({ data: await meetingData(meeting) });
-}
 
 export async function rescheduleMeeting(req, res) {
   const meeting = await findMeeting(req.user, req.params.id);
@@ -188,6 +183,7 @@ export async function rescheduleMeeting(req, res) {
   meeting.startAt = startAt;
   meeting.durationMinutes = durationMinutes;
   meeting.status = 'RESCHEDULED';
+  meeting.reminderVersion = randomUUID();
   meeting.reminderSentAt = undefined;
   const note = String(req.body.note || '').trim();
   meeting.history.push({
@@ -198,12 +194,12 @@ export async function rescheduleMeeting(req, res) {
     ].filter(Boolean).join('. '),
     actor: req.user._id,
   });
-  await meeting.save();
-  await notifyUsers(activeRecipients(meeting, req.user._id), {
+  addNotificationEvent(meeting, activeRecipients(meeting, req.user._id), {
     title: 'Meeting rescheduled',
     body: `${meeting.title} is now on ${meeting.startAt.toLocaleString()}`,
     metadata: meetingMetadata('meeting.rescheduled', meeting._id, req.user),
   });
+  await meeting.save();
   return res.json({ data: await meetingData(meeting) });
 }
 
@@ -244,12 +240,12 @@ export async function updateMeetingAttendees(req, res) {
     details: [editingDetails && 'Details saved', added.length && `${added.length} added`, removed.length && `${removed.length} removed`].filter(Boolean).join(', ') || 'Details confirmed',
     actor: req.user._id,
   });
-  await meeting.save();
-  await notifyUsers([...new Set([...activeRecipients(meeting, req.user._id), ...removed])], {
+  addNotificationEvent(meeting, [...new Set([...activeRecipients(meeting, req.user._id), ...removed])], {
     title: editingAttendees ? 'Meeting attendees updated' : 'Meeting details updated',
     body: meeting.title,
     metadata: meetingMetadata(editingAttendees ? 'meeting.attendees.updated' : 'meeting.updated', meeting._id, req.user),
   });
+  await meeting.save();
   return res.json({ data: await meetingData(meeting) });
 }
 
@@ -264,12 +260,12 @@ export async function cancelMeeting(req, res) {
   meeting.cancelledBy = req.user._id;
   meeting.cancelReason = String(req.body.reason || '').trim();
   meeting.history.push({ action: 'Cancelled', details: meeting.cancelReason, actor: req.user._id });
-  await meeting.save();
-  await notifyUsers(activeRecipients(meeting, req.user._id), {
+  addNotificationEvent(meeting, activeRecipients(meeting, req.user._id), {
     title: 'Meeting cancelled',
     body: meeting.title,
     metadata: meetingMetadata('meeting.cancelled', meeting._id, req.user),
   });
+  await meeting.save();
   return res.json({ data: await meetingData(meeting) });
 }
 
@@ -285,12 +281,12 @@ export async function completeMeeting(req, res) {
   meeting.completedBy = req.user._id;
   if (note) meeting.notes.push({ text: note, createdBy: req.user._id });
   meeting.history.push({ action: 'Completed', details: note, actor: req.user._id });
-  await meeting.save();
-  await notifyUsers(activeRecipients(meeting, req.user._id), {
+  addNotificationEvent(meeting, activeRecipients(meeting, req.user._id), {
     title: 'Meeting completed',
     body: meeting.title,
     metadata: meetingMetadata('meeting.completed', meeting._id, req.user),
   });
+  await meeting.save();
   return res.json({ data: await meetingData(meeting) });
 }
 
@@ -303,28 +299,11 @@ export async function addMeetingNote(req, res) {
   const attachments = cleanAttachments(req.body.attachments);
   meeting.notes.push({ text, attachments, createdBy: req.user._id });
   meeting.history.push({ action: 'Note added', details: attachments.length ? `${attachments.length} attachment${attachments.length === 1 ? '' : 's'} added` : '', actor: req.user._id });
-  await meeting.save();
-  await notifyUsers(activeRecipients(meeting, req.user._id), {
+  addNotificationEvent(meeting, activeRecipients(meeting, req.user._id), {
     title: 'Meeting note added',
     body: meeting.title,
     metadata: meetingMetadata('meeting.note', meeting._id, req.user),
   });
+  await meeting.save();
   return res.status(201).json({ data: await meetingData(meeting) });
-}
-
-export async function scheduleFollowUp(req, res) {
-  const source = await findMeeting(req.user, req.params.id);
-  if (!source) return res.status(404).json({ error: { message: 'Meeting not found' } });
-  if (!canChangeMeeting(req.user, source)) return res.status(403).json({ error: { message: 'Only the organizer can schedule a follow-up' } });
-  if (source.status !== 'COMPLETED') return res.status(409).json({ error: { message: 'Complete this meeting before scheduling a follow-up' } });
-
-  req.body = {
-    ...req.body,
-    title: req.body.title || `Follow-up: ${source.title}`,
-    attendees: req.body.attendees || source.attendees.map(String),
-    externalAttendee: req.body.externalAttendee || source.externalAttendee,
-    agenda: req.body.agenda || source.agenda,
-  };
-  req.followUpOf = source._id;
-  await createMeeting(req, res);
 }

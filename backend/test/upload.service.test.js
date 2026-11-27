@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detectUploadType } from '../src/services/upload.service.js';
+import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { env } from '../src/config/env.js';
+import { detectUploadType, uploadMultipartFiles } from '../src/services/upload.service.js';
 
 test('upload type detection rejects mismatched file content', () => {
   const type = detectUploadType({
@@ -11,6 +13,36 @@ test('upload type detection rejects mismatched file content', () => {
   });
 
   assert.equal(type, null);
+});
+
+test('a failed batch deletes all attempted object keys', async () => {
+  const originalSend = S3Client.prototype.send;
+  const originalBucket = env.s3.bucket;
+  env.s3.bucket = 'test-bucket';
+  const commands = [];
+  S3Client.prototype.send = async (command) => {
+    commands.push(command);
+    if (command instanceof PutObjectCommand && commands.filter((item) => item instanceof PutObjectCommand).length === 2) throw new Error('Storage failure');
+    return {};
+  };
+  const credentials = [process.env.AWS_ACCESS_KEY_ID, process.env.AWS_SECRET_ACCESS_KEY];
+  process.env.AWS_ACCESS_KEY_ID = 'test-access';
+  process.env.AWS_SECRET_ACCESS_KEY = 'test-secret';
+  const file = { originalname: 'test.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n'), size: 9 };
+  try {
+    await assert.rejects(uploadMultipartFiles([file, file], { _id: 'user' }), /Storage failure/);
+    const puts = commands.filter((command) => command instanceof PutObjectCommand);
+    const deletes = commands.filter((command) => command instanceof DeleteObjectCommand);
+    assert.equal(puts.length, 2);
+    assert.deepEqual(deletes.map((command) => command.input.Key), puts.map((command) => command.input.Key));
+  } finally {
+    S3Client.prototype.send = originalSend;
+    env.s3.bucket = originalBucket;
+    for (const [key, value] of [['AWS_ACCESS_KEY_ID', credentials[0]], ['AWS_SECRET_ACCESS_KEY', credentials[1]]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('upload type detection accepts matching PDF magic bytes', () => {

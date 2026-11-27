@@ -83,9 +83,17 @@ export const useUserManagementStore = create<UserManagementStore>()(
       fetchUsers: async () => {
         set({ loading: true, error: undefined }, false, 'users/fetch:start')
         try {
-          const res = await authedFetch<{ data: UserType[] }>('/users')
-          set({ users: res.data, loading: false }, false, 'users/fetch:success')
-          return res.data
+          const first = await authedFetch<{ data: UserType[]; meta?: { total: number; limit: number } }>('/users?limit=100')
+          const users = [...first.data]
+          if (first.meta) {
+            const pages = Math.ceil(first.meta.total / first.meta.limit)
+            for (let page = 2; page <= pages; page += 1) {
+              const next = await authedFetch<{ data: UserType[] }>(`/users?limit=100&page=${page}`)
+              users.push(...next.data)
+            }
+          }
+          set({ users, loading: false }, false, 'users/fetch:success')
+          return users
         } catch (e) {
           const message = e instanceof Error ? e.message : 'Unable to load users'
           set({ loading: false, error: message }, false, 'users/fetch:error')

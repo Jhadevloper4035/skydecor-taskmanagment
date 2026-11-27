@@ -18,6 +18,7 @@ type AppNotification = {
   metadata?: {
     taskId?: string
     meetingId?: string
+    projectId?: string
   }
 }
 
@@ -80,6 +81,7 @@ const Notifications = () => {
     try {
       await markRead([notification._id])
       if (notification.metadata?.taskId) navigate(`/tasks/${notification.metadata.taskId}`)
+      else if (notification.metadata?.projectId) navigate(`/projects/${notification.metadata.projectId}`)
       else if (notification.metadata?.meetingId) navigate('/meetings')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Unable to mark notification as read')

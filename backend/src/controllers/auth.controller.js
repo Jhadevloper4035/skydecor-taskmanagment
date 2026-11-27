@@ -6,6 +6,7 @@ import { sendPasswordResetOtp } from '../services/notification.service.js';
 import { env } from '../config/env.js';
 import { recordAudit } from '../services/audit.service.js';
 import { verifyAccessToken } from '../services/token.service.js';
+import { randomUUID } from 'node:crypto';
 
 const REFRESH_COOKIE = 'sales_crm_refresh';
 const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
@@ -81,7 +82,7 @@ export async function login(req, res) {
 
   const user = await User.findOne({ $or: loginFilters }).select('+passwordHash +sessionVersion');
 
-  if (!user || user.status !== 'active' || user.role === 'superadmin' || !(await verifyPassword(password, user.passwordHash))) {
+  if (!user || user.status !== 'active' || (user.role === 'superadmin' && await User.countDocuments({ role: 'superadmin' }) !== 1) || !(await verifyPassword(password, user.passwordHash))) {
     logAuth('auth.login.failed', req, { identifier: normalizedIdentifier });
     return res.status(401).json({ error: { message: 'Invalid user ID or password' } });
   }
@@ -181,7 +182,7 @@ export async function resetPassword(req, res) {
     return res.status(400).json({ error: { message: 'The reset code is invalid or expired' } });
   }
 
-  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now } });
+  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now, sessionVersion: randomUUID() } });
   await revokeAllSessions(user._id);
   await recordAudit('user', user._id, 'password-reset', user._id, 'Password reset verified by email OTP');
   clearRefreshCookie(res);
@@ -203,7 +204,7 @@ export async function changePassword(req, res) {
   }
 
   const now = new Date();
-  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now } });
+  await User.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: now, sessionVersion: randomUUID() } });
   await revokeAllSessions(user._id);
   await recordAudit('user', user._id, 'password-changed', user._id, 'Password changed after current password verification');
   clearRefreshCookie(res);

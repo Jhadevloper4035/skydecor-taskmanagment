@@ -1,7 +1,7 @@
 import { randomUUID, createHash, createHmac } from 'node:crypto';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import sharp from 'sharp';
 import { env } from '../config/env.js';
@@ -240,8 +240,10 @@ export async function uploadMultipartFiles(files, user) {
     throw uploadError(400, 'At least one file is required');
   }
 
-  return Promise.all(
-    files.map(async (file) => {
+  const uploads = [];
+  const attemptedKeys = [];
+  try {
+    for (const file of files) {
       const type = detectUploadType(file);
       if (!type) {
         throw uploadError(400, `Unsupported or suspicious file: ${file.originalname}`);
@@ -255,6 +257,7 @@ export async function uploadMultipartFiles(files, user) {
       const checksum = createHash('sha256').update(body).digest('hex');
       const key = `${env.s3.uploadPrefix}/${type.kind}/${monthPath()}/${randomUUID()}.${type.outputExtension}`;
 
+      attemptedKeys.push(key);
       await s3Client.send(
         new PutObjectCommand({
           Bucket: env.s3.bucket,
@@ -273,7 +276,7 @@ export async function uploadMultipartFiles(files, user) {
 
       const url = await getSignedUrl(s3Client, new GetObjectCommand({ Bucket: env.s3.bucket, Key: key }), { expiresIn: 900 });
 
-      return {
+      uploads.push({
         key,
         url,
         contentType: type.contentType,
@@ -282,7 +285,17 @@ export async function uploadMultipartFiles(files, user) {
         compressed: body.length < file.size,
         checksum,
         attachmentToken: createAttachmentToken({ key, checksum }),
-      };
-    }),
-  );
+      });
+    }
+    return uploads;
+  } catch (error) {
+    for (const key of attemptedKeys) {
+      try {
+        await s3Client.send(new DeleteObjectCommand({ Bucket: env.s3.bucket, Key: key }));
+      } catch {
+        console.error('Failed to clean up an incomplete upload', { key });
+      }
+    }
+    throw error;
+  }
 }

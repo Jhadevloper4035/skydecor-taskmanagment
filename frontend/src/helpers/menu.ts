@@ -14,6 +14,7 @@ const filterMenuItem = (item: MenuItemType, role?: string): MenuItemType | null 
 }
 
 export const getMenuItems = (role?: string): MenuItemType[] => {
+  if (role === 'superadmin') return MENU_ITEMS.filter((item) => item.key === 'notification-monitor')
   return MENU_ITEMS.map((item) => filterMenuItem(item, role)).filter((item): item is MenuItemType => Boolean(item))
 }
 

@@ -8,6 +8,7 @@ async function migrate() {
   await connectDatabase();
   const admins = await User.find({ role: 'admin' }).select('_id status').limit(2).lean();
   const legacy = await User.find({ role: 'superadmin' }).select('_id status').limit(2).lean();
+  if (legacy.length) throw new Error('This migration is retired because superadmin is an active role.');
 
   const plan = planAdminMigration(admins, legacy);
   if (!plan) {

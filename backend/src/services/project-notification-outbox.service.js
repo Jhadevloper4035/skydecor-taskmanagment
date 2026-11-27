@@ -1,0 +1,88 @@
+import { Project } from '../models/project.model.js';
+import { Milestone } from '../models/milestone.model.js';
+import { Meeting } from '../models/meeting.model.js';
+import { Task } from '../models/task.model.js';
+import { queueNotificationDeliveries } from './notification.service.js';
+import { currentReminderFilter } from './meeting-reminder.service.js';
+import { currentTaskReminderFilter } from './task-reminder.service.js';
+import { User } from '../models/user.model.js';
+import { registerWorker, runMonitoredWorker } from './service-monitor.service.js';
+
+export async function processProjectNotifications() {
+  const projects = await Project.find({ 'notificationOutbox._id': { $exists: true } })
+    .select('notificationOutbox').limit(100).lean();
+  for (const project of projects) {
+    for (const event of project.notificationOutbox) {
+      try {
+        await queueNotificationDeliveries(event.recipients, {
+          title: event.title,
+          body: event.body,
+          metadata: event.metadata,
+          idempotencyKey: `project-event:${event._id}`,
+        });
+        await Project.updateOne({ _id: project._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false });
+      } catch {
+        console.error('Project notification delivery could not be queued');
+      }
+    }
+  }
+}
+
+export async function processOtherNotifications() {
+  for (const model of [Milestone, Task, Meeting]) {
+    try {
+      const documents = await model.find({ 'notificationOutbox._id': { $exists: true } })
+        .setOptions({ withArchived: true }).select('notificationOutbox').limit(100).lean();
+      for (const document of documents) {
+        for (const event of document.notificationOutbox) {
+          try {
+            let recipients = event.recipients;
+            if (model === Task && event.metadata?.type === 'task.deadline-reminder') {
+              const [current, activeUser] = await Promise.all([Task.exists(currentTaskReminderFilter(document._id, event.metadata)), User.exists({ _id: event.metadata.assigneeId, status: 'active' })]);
+              if (!current || !activeUser) {
+                await model.updateOne({ _id: document._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false, withArchived: true });
+                continue;
+              }
+            }
+            if (model === Meeting && event.metadata?.projectId) {
+              const project = await Project.findOne({ _id: event.metadata.projectId, status: 'active' }).select('owner members viewers').lean();
+              const allowed = new Set(project ? [project.owner, ...project.members, ...project.viewers].map(String) : []);
+              recipients = recipients.filter((recipient) => allowed.has(String(recipient)));
+            }
+            if (model === Meeting && event.metadata?.type === 'meeting.reminder') {
+              const active = await Meeting.exists(currentReminderFilter(document._id, event.metadata));
+              if (!active) {
+                await model.updateOne({ _id: document._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false });
+                continue;
+              }
+            }
+            const idempotencyKey = model === Task && event.metadata?.type === 'task.deadline-reminder'
+              ? `task-reminder:${document._id}:${event.metadata.assigneeId}:${event.metadata.reminderWindow}`
+              : model === Meeting && event.metadata?.type === 'meeting.reminder' && event.metadata.reminderVersion
+                ? `meeting-reminder:${document._id}:${event.metadata.reminderVersion}`
+                : `${model.modelName}-event:${event._id}`;
+            await queueNotificationDeliveries(recipients, { ...event, idempotencyKey });
+            await model.updateOne({ _id: document._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false, withArchived: true });
+          } catch {
+            console.error(`${model.modelName} notification delivery could not be queued`);
+          }
+        }
+      }
+    } catch {
+      console.error(`${model.modelName} notification worker failed`);
+    }
+  }
+}
+
+export function startProjectNotificationWorker() {
+  registerWorker('project notification queue', 5000);
+  registerWorker('notification queue', 5000);
+  const run = () => {
+    runMonitoredWorker('project notification queue', processProjectNotifications).catch(() => console.error('Project notification worker failed'));
+    runMonitoredWorker('notification queue', processOtherNotifications).catch(() => console.error('Notification worker failed'));
+  };
+  run();
+  const timer = setInterval(run, 5000);
+  timer.unref();
+  return timer;
+}

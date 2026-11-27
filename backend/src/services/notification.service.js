@@ -3,7 +3,13 @@ import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 import { Notification } from '../models/notification.model.js';
 import { User } from '../models/user.model.js';
-import { buildPasswordResetEmail, buildWelcomeEmail } from './welcome-email.template.js';
+import { Meeting } from '../models/meeting.model.js';
+import { buildNotificationEmail, buildPasswordResetEmail, buildWelcomeEmail } from './welcome-email.template.js';
+import { currentReminderFilter } from './meeting-reminder.service.js';
+import { Project } from '../models/project.model.js';
+import { Task } from '../models/task.model.js';
+import { currentTaskReminderFilter } from './task-reminder.service.js';
+import { registerWorker, runMonitoredWorker } from './service-monitor.service.js';
 
 const MAX_EMAIL_ATTEMPTS = 5;
 const EMAIL_RETRY_BASE_MS = 5 * 60 * 1000;
@@ -50,6 +56,27 @@ function nextRetryAt(attempts, now) {
   return new Date(now.getTime() + EMAIL_RETRY_BASE_MS * (2 ** Math.max(0, attempts - 1)));
 }
 
+function notificationEmail(notification) {
+  const metadata = notification.metadata || {};
+  const type = String(metadata.type || '');
+  const category = type.startsWith('task.') ? 'task' : (type.startsWith('meeting.') || type.startsWith('project.meeting.')) ? 'meeting' : null;
+  if (!category) return null;
+  const validId = (value) => /^[a-f\d]{24}$/i.test(String(value || ''));
+  let path = '/notifications';
+  let actionLabel = 'View update';
+  if (category === 'task' && validId(metadata.taskId)) {
+    path = `/tasks/${metadata.taskId}`;
+    actionLabel = 'View task';
+  } else if (category === 'meeting' && validId(metadata.projectId)) {
+    path = `/projects/${metadata.projectId}${validId(metadata.meetingId) ? `?meeting=${metadata.meetingId}` : ''}`;
+    actionLabel = 'View meeting';
+  } else if (category === 'meeting' && validId(metadata.meetingId)) {
+    path = `/meetings/${metadata.meetingId}`;
+    actionLabel = 'View meeting';
+  }
+  return buildNotificationEmail({ title: notification.title, body: notification.body, category, actionUrl: `${env.webUrl}${path}`, actionLabel });
+}
+
 async function createEmailDelivery(user, { title, body, metadata, idempotencyKey }) {
   const idempotency = emailKey(idempotencyKey, user._id);
   const document = {
@@ -85,15 +112,37 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
   if (!claimed) return false;
 
   try {
+    if (claimed.metadata?.type === 'task.deadline-reminder') {
+      const current = await Task.exists(currentTaskReminderFilter(claimed.metadata.taskId, claimed.metadata));
+      if (!current || String(user._id) !== String(claimed.metadata.assigneeId)) {
+        await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
+        return false;
+      }
+    }
+    if (claimed.metadata?.projectId && (String(claimed.metadata?.type || '').startsWith('project.meeting.') || claimed.metadata.type === 'meeting.reminder')) {
+      const project = await Project.exists({ _id: claimed.metadata.projectId, status: 'active', $or: [{ owner: user._id }, { members: user._id }, { viewers: user._id }] });
+      if (!project) {
+        await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
+        return false;
+      }
+    }
+    if (claimed.metadata?.type === 'meeting.reminder' && claimed.metadata.expectedStartAt) {
+      const active = await Meeting.exists(currentReminderFilter(claimed.metadata.meetingId, claimed.metadata));
+      if (!active) {
+        await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
+        return false;
+      }
+    }
     const welcomeEmail = claimed.metadata?.template === 'welcome'
       ? buildWelcomeEmail({ name: claimed.metadata.name || user.name, email: user.email, role: claimed.metadata.role, phone: claimed.metadata.phone, designation: claimed.metadata.designation, timezone: claimed.metadata.timezone, reportingPerson: claimed.metadata.reportingPerson, passwordSetupUrl: `${env.webUrl}/auth/reset-pass?email=${encodeURIComponent(user.email)}` })
       : null;
+    const brandedNotification = welcomeEmail ? null : notificationEmail(claimed);
     await mailer.sendMail({
       from: env.email.from,
       to: user.email,
       subject: claimed.title,
-      text: welcomeEmail?.text || `${claimed.title}\n\n${claimed.body}\n\nOpen Task Management to view the latest details.`,
-      ...(welcomeEmail ? { html: welcomeEmail.html, attachments: welcomeEmail.attachments } : {}),
+      text: welcomeEmail?.text || brandedNotification?.text || `${claimed.title}\n\n${claimed.body}\n\nOpen Task Management to view the latest details.`,
+      ...((welcomeEmail || brandedNotification) ? { html: (welcomeEmail || brandedNotification).html, attachments: (welcomeEmail || brandedNotification).attachments } : {}),
     });
     await Notification.updateOne(
       { _id: claimed._id, status: 'processing' },
@@ -150,6 +199,18 @@ export async function sendEmailNotifications(ids, payload, mailer = mailTranspor
   }));
 }
 
+export async function queueNotificationDeliveries(userIds, { title, body, emailBody, metadata, idempotencyKey }) {
+  const ids = [...new Set(userIds.map((id) => String(id)))];
+  if (!ids.length) return;
+  await Promise.all(ids.map((user) => Notification.updateOne(
+    { user, idempotencyKey: `${idempotencyKey}:in-app:${user}` },
+    { $setOnInsert: { user, channel: 'in-app', title, body, status: 'sent', metadata, idempotencyKey: `${idempotencyKey}:in-app:${user}` } },
+    { upsert: true },
+  )));
+  const users = await User.find({ _id: { $in: ids }, status: 'active' }).select('email');
+  await Promise.all(users.filter((user) => user.email).map((user) => createEmailDelivery(user, { title, body: emailBody || body, metadata, idempotencyKey })));
+}
+
 export async function retryEmailNotifications(mailer = mailTransporter(), now = new Date()) {
   if (!mailer || mongoose.connection.readyState !== 1) return 0;
   const staleBefore = new Date(now.getTime() - EMAIL_PROCESSING_TIMEOUT_MS);
@@ -161,22 +222,30 @@ export async function retryEmailNotifications(mailer = mailTransporter(), now = 
     channel: 'email',
     status: { $in: ['pending', 'failed'] },
     deliveryAttempts: { $lt: MAX_EMAIL_ATTEMPTS },
+    failureCode: { $ne: 'RECIPIENT_UNAVAILABLE' },
     $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
   }).sort({ createdAt: 1 }).limit(100).lean();
   if (!deliveries.length) return 0;
 
   const users = await User.find({ _id: { $in: deliveries.map((delivery) => delivery.user) }, status: 'active' }).select('email');
-  const usersById = new Map(users.filter((user) => user.email).map((user) => [String(user._id), user]));
+  const usersById = new Map(users.filter((user) => typeof user.email === 'string' && user.email.trim()).map((user) => [String(user._id), user]));
   const outcomes = await Promise.all(deliveries.map((delivery) => {
     const user = usersById.get(String(delivery.user));
-    return user ? deliverEmail(delivery, user, mailer, now) : Promise.resolve(false);
+    if (user) return deliverEmail(delivery, user, mailer, now);
+    return Notification.updateOne(
+      { _id: delivery._id, channel: 'email', status: { $in: ['pending', 'failed'] }, deliveryAttempts: delivery.deliveryAttempts },
+      { $set: { status: 'failed', failedAt: now, failureCode: 'RECIPIENT_UNAVAILABLE' }, $unset: { nextAttemptAt: 1 } },
+    ).then(() => false);
   }));
   return outcomes.filter(Boolean).length;
 }
 
 export function startEmailRetryWorker() {
   if (!env.email.enabled) return null;
-  const run = () => retryEmailNotifications().catch(() => {});
+  registerWorker('email retry', EMAIL_RETRY_BASE_MS);
+  const run = () => runMonitoredWorker('email retry', retryEmailNotifications).catch(() => {
+    console.error('Notification email retry worker failed');
+  });
   run();
   const timer = setInterval(run, EMAIL_RETRY_BASE_MS);
   timer.unref();
@@ -210,5 +279,7 @@ export async function notifyUsers(userIds, { title, body, metadata, idempotencyK
     );
   }
 
-  await sendEmailNotifications(ids, { title, body, metadata, idempotencyKey }).catch(() => {});
+  await sendEmailNotifications(ids, { title, body, metadata, idempotencyKey }).catch(() => {
+    console.error('Unable to queue or process notification emails');
+  });
 }

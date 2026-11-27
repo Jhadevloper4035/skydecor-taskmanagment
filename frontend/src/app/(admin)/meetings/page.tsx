@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { Alert, Badge, Button, Card, CardBody, Col, Form, Modal, Row } from 'react-bootstrap'
+import { Alert, Badge, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import ReactSelect from 'react-select'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
 
 import DropzoneFormInput from '@/components/form/DropzoneFormInput'
@@ -19,6 +19,7 @@ type MeetingUser = Pick<UserType, '_id' | 'name' | 'email' | 'role'>
 type MeetingAttachment = { key: string; url?: string; originalName?: string; size?: number; attachmentToken?: string }
 type MeetingNote = { _id: string; text: string; attachments?: MeetingAttachment[]; createdAt?: string; createdBy?: MeetingUser }
 type MeetingHistory = { _id: string; action: string; details?: string; createdAt?: string; actor?: MeetingUser }
+type UpcomingProjectMeeting = { _id: string; title: string; startAt: string; durationMinutes: number; status: string; meetingType: string; projectInfo: { _id: string; name: string; code: string } }
 type Meeting = {
   _id: string
   title: string
@@ -42,17 +43,6 @@ const localDateTime = (date = new Date(Date.now() + 60 * 60 * 1000)) => {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
-const emptyForm = () => ({
-  title: '',
-  startAt: localDateTime(),
-  durationMinutes: '30',
-  meetingType: 'in-person',
-  location: '',
-  externalAttendee: '',
-  attendees: [] as string[],
-  agenda: '',
-})
-
 const statusVariant = (status: Meeting['status']) => ({ SCHEDULED: 'primary', RESCHEDULED: 'warning', COMPLETED: 'success', CANCELLED: 'secondary' }[status] || 'secondary')
 const attachmentName = (file: MeetingAttachment) => file.originalName || file.key
 
@@ -69,16 +59,21 @@ const MyMeetings = () => {
   const token = useAuthStore((state) => state.token)
   const currentUser = useAuthStore((state) => state.user)
   const { meetingId } = useParams()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const meetingsPath = '/meetings'
   const workspaceTitle = 'My Meetings'
   const [meetings, setMeetings] = useState<Meeting[]>([])
+  const [projectMeetings, setProjectMeetings] = useState<UpcomingProjectMeeting[]>([])
+  const [projectPage, setProjectPage] = useState(1)
+  const [projectTotal, setProjectTotal] = useState(0)
+  const [projectError, setProjectError] = useState('')
+  const [projectLoading, setProjectLoading] = useState(false)
+  const [projectRefresh, setProjectRefresh] = useState(0)
   const [participants, setParticipants] = useState<MeetingUser[]>([])
-  const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [showSchedule, setShowSchedule] = useState(false)
   const [actionStartAt, setActionStartAt] = useState(localDateTime())
   const [actionDuration, setActionDuration] = useState('30')
   const [detailAttendees, setDetailAttendees] = useState<string[]>([])
@@ -89,7 +84,7 @@ const MyMeetings = () => {
   const [rescheduleNote, setRescheduleNote] = useState('')
   const [detailForm, setDetailForm] = useState({ title: '', agenda: '', meetingType: 'in-person', location: '', externalAttendee: '' })
   const [statusFilter, setStatusFilter] = useState('')
-  const [dateFilter, setDateFilter] = useState('')
+  const [dateFilter, setDateFilter] = useState(() => searchParams.get('scope') === 'upcoming' ? 'upcoming' : '')
   const [search, setSearch] = useState('')
 
   const load = async () => {
@@ -100,7 +95,7 @@ const MyMeetings = () => {
       const [meetingResponse, participantResponse] = await Promise.all([
         meetingId
           ? apiFetch<{ data: Meeting }>(`/meetings/${meetingId}`, { token }).then((response) => ({ data: [response.data] }))
-          : apiFetch<{ data: Meeting[] }>('/meetings', { token }),
+          : apiFetch<{ data: Meeting[] }>(dateFilter === 'upcoming' ? '/meetings?scope=upcoming' : '/meetings', { token }),
         apiFetch<{ data: MeetingUser[] }>('/meetings/participants', { token }),
       ])
       setMeetings(meetingResponse.data)
@@ -114,7 +109,18 @@ const MyMeetings = () => {
 
   useEffect(() => {
     load()
-  }, [meetingId, token])
+  }, [meetingId, token, dateFilter])
+
+  useEffect(() => {
+    if (!token || meetingId) return
+    let active = true
+    setProjectLoading(true); setProjectError('')
+    apiFetch<{ data: UpcomingProjectMeeting[]; meta: { total: number } }>(`/projects/meetings/upcoming?page=${projectPage}`, { token })
+      .then((result) => { if (active) { setProjectMeetings(result.data); setProjectTotal(result.meta.total) } })
+      .catch((cause) => { if (active) setProjectError(cause instanceof Error ? cause.message : 'Unable to load project meetings') })
+      .finally(() => { if (active) setProjectLoading(false) })
+    return () => { active = false }
+  }, [meetingId, token, projectPage, projectRefresh])
 
   const participantOptions: Option[] = useMemo(
     () => participants.map((person) => ({ value: person._id, label: `${person.name} (${person.role})` })),
@@ -153,29 +159,6 @@ const MyMeetings = () => {
       externalAttendee: detailMeeting.externalAttendee || '',
     })
   }, [detailMeeting?._id])
-
-  const schedule = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!token) return
-    setSaving(true)
-    setError('')
-    try {
-      await apiFetch('/meetings', {
-        method: 'POST', token,
-        body: JSON.stringify({ ...form, startAt: new Date(form.startAt).toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-      })
-      toast.success('Meeting scheduled. Invitees will receive a notification.')
-      setForm(emptyForm())
-      setShowSchedule(false)
-      await load()
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Unable to schedule meeting'
-      setError(message)
-      toast.error(message)
-    } finally {
-      setSaving(false)
-    }
-  }
 
   const saveAttendees = async (event: FormEvent) => {
     event.preventDefault()
@@ -279,7 +262,7 @@ const MyMeetings = () => {
     return <>
       <PageBreadcrumb subName="Work" title={`${workspaceTitle} Details`} />
       <PageMetaData title={`${workspaceTitle} Details`} />
-      <Card className="border-0 shadow-sm mb-3"><CardBody className="d-flex align-items-center justify-content-between flex-wrap gap-3"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{workspaceTitle} Details</h3><div className="text-muted">Manage the schedule, team members, and meeting notes in one place.</div></div><div className="d-flex gap-2"><Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button><Button size="sm" variant="outline-secondary" onClick={load} disabled={loading}>Refresh</Button></div></CardBody></Card>
+      <Card className="border-0 shadow-sm mb-3"><CardBody className="d-flex align-items-center justify-content-between flex-wrap gap-3"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{workspaceTitle} Details</h3></div><div className="d-flex gap-2"><Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button><Button size="sm" variant="outline-secondary" onClick={() => { void load(); setProjectRefresh((current) => current + 1) }} disabled={loading || projectLoading}>Refresh</Button></div></CardBody></Card>
       {error && <Alert variant="danger">{error}</Alert>}
       {loading ? <div className="py-4 text-center"><Spinner className="spinner-border-sm me-2" tag="span" />Loading meeting...</div> : !detailMeeting ? <Alert variant="warning">This meeting is not available.</Alert> : <>
         <Row className="g-3">
@@ -305,21 +288,31 @@ const MyMeetings = () => {
       <PageBreadcrumb subName="Work" title={meetingId ? `${workspaceTitle} Details` : workspaceTitle} />
       <PageMetaData title={meetingId ? `${workspaceTitle} Details` : workspaceTitle} />
       {!meetingId && <Row className="g-3 mb-3">
-        <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Upcoming meetings</div><h3 className="mb-0 mt-1">{upcoming}</h3></CardBody></Card></Col>
+        <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Upcoming personal and project meetings</div><h3 className="mb-0 mt-1">{upcoming + projectTotal}</h3></CardBody></Card></Col>
         <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Completed meetings</div><h3 className="mb-0 mt-1">{completed}</h3></CardBody></Card></Col>
         <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Reminder</div><div className="fw-semibold mt-1">In-app alert 1 hour before</div></CardBody></Card></Col>
       </Row>}
 
+      {!meetingId && <Card className="border-0 shadow-sm"><CardBody>
+        <h4 className="card-title mb-3">Upcoming project meetings</h4>
+        {projectError ? <Alert variant="danger" role="alert">{projectError}</Alert> : projectLoading ? <p role="status">Loading project meetings…</p> : !projectMeetings.length ? <p className="text-muted mb-0">No upcoming project meetings.</p> : <>
+          <div className="d-flex flex-column gap-2">{projectMeetings.map((meeting) => <div className="border rounded p-3 d-flex flex-wrap justify-content-between align-items-center gap-2" key={meeting._id}>
+            <div><div className="fw-semibold">{meeting.title}</div><div className="text-muted">{meeting.projectInfo.name} ({meeting.projectInfo.code}) · {new Date(meeting.startAt).toLocaleString()} · {meeting.durationMinutes} min · {meeting.meetingType === 'in-person' ? 'In person' : 'Online'}</div></div>
+            <Button size="sm" variant="outline-primary" onClick={() => navigate(`/projects/${meeting.projectInfo._id}?meeting=${meeting._id}`)}>View meeting</Button>
+          </div>)}</div>
+          <div className="d-flex gap-2 align-items-center mt-3"><Button size="sm" variant="outline-secondary" disabled={projectPage <= 1} onClick={() => setProjectPage(projectPage - 1)}>Previous</Button><span>Page {projectPage} · {projectTotal} meetings</span><Button size="sm" variant="outline-secondary" disabled={projectPage * 20 >= projectTotal} onClick={() => setProjectPage(projectPage + 1)}>Next</Button></div>
+        </>}
+      </CardBody></Card>}
       <Card className="border-0 shadow-sm">
         <CardBody>
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{meetingId ? `${workspaceTitle} Details` : workspaceTitle}</h3><div className="text-muted">{meetingId ? 'Review the schedule, attendees, notes, and actions for this meeting.' : 'Your internal and personal meetings.'}</div></div><div className="d-flex gap-2">{meetingId ? <Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button> : <Button onClick={() => { setError(''); setForm(emptyForm()); setShowSchedule(true) }}>Schedule Meeting</Button>}<Button size="sm" variant="outline-secondary" onClick={load} disabled={loading}>Refresh</Button></div></div>
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{meetingId ? `${workspaceTitle} Details` : 'Internal and personal meetings'}</h3><div className="text-muted">{meetingId ? 'Review the schedule, attendees, notes, and actions for this meeting.' : 'Your internal and personal meetings.'}</div></div><div className="d-flex gap-2">{meetingId ? <Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button> : <Button variant="outline-primary" onClick={() => navigate('/projects/meetings')}>Schedule a project meeting</Button>}<Button size="sm" variant="outline-secondary" onClick={() => { void load(); setProjectRefresh((current) => current + 1) }} disabled={loading || projectLoading}>Refresh</Button></div></div>
           {error && <Alert variant="danger">{error}</Alert>}
           {!meetingId && <Row className="g-2 bg-light rounded-3 p-3 mb-4">
             <Form.Group as={Col} lg={5}><Form.Label className="fs-13">Find a meeting</Form.Label><Form.Control value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by meeting, contact, organizer, or attendee" /></Form.Group>
             <Form.Group as={Col} sm={6} lg={3}><Form.Label className="fs-13">Meeting date</Form.Label><Form.Select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}><option value="">All dates</option><option value="today">Today</option><option value="upcoming">Upcoming</option><option value="past">Past meetings</option></Form.Select></Form.Group>
             <Form.Group as={Col} sm={6} lg={4}><Form.Label className="fs-13">Meeting status</Form.Label><Form.Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">All statuses</option><option value="SCHEDULED">Scheduled</option><option value="RESCHEDULED">Rescheduled</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></Form.Select></Form.Group>
           </Row>}
-          {loading ? <div className="py-4 text-center"><Spinner className="spinner-border-sm me-2" tag="span" />Loading meetings...</div> : !filteredMeetings.length ? <Alert variant="info" className="mb-0">{meetings.length ? 'No meetings match these filters.' : 'No meetings yet. Schedule your first meeting above.'}</Alert> : (
+          {loading ? <div className="py-4 text-center"><Spinner className="spinner-border-sm me-2" tag="span" />Loading meetings...</div> : !filteredMeetings.length ? <Alert variant="info" className="mb-0">{meetings.length ? 'No meetings match these filters.' : 'No previous personal meetings.'}</Alert> : (
             <div className="d-flex flex-column gap-3">
               {filteredMeetings.map((meeting) => {
                 const startsAt = new Date(meeting.startAt)
@@ -349,26 +342,6 @@ const MyMeetings = () => {
         </CardBody>
       </Card>
 
-      <Modal show={showSchedule} onHide={() => !saving && setShowSchedule(false)} centered size="lg">
-        <Form onSubmit={schedule}>
-          <Modal.Header closeButton><Modal.Title>Schedule a meeting</Modal.Title></Modal.Header>
-          <Modal.Body>
-            <div className="text-muted mb-3">Plan an internal or customer meeting with your team.</div>
-            {error && <Alert variant="danger">{error}</Alert>}
-            <Row className="g-3">
-              <Form.Group as={Col} md={6}><Form.Label>Meeting title</Form.Label><Form.Control required autoFocus value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="e.g. Dealer laminate selection review" /></Form.Group>
-              <Form.Group as={Col} md={6}><Form.Label>Date and time</Form.Label><Form.Control required type="datetime-local" min={localDateTime()} value={form.startAt} onChange={(event) => setForm({ ...form, startAt: event.target.value })} /></Form.Group>
-              <Form.Group as={Col} md={4}><Form.Label>Duration</Form.Label><Form.Select value={form.durationMinutes} onChange={(event) => setForm({ ...form, durationMinutes: event.target.value })}><option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option><option value="90">90 min</option></Form.Select></Form.Group>
-              <Form.Group as={Col} md={4}><Form.Label>Type</Form.Label><Form.Select value={form.meetingType} onChange={(event) => setForm({ ...form, meetingType: event.target.value })}><option value="in-person">In person</option><option value="online">Online</option><option value="phone">Phone</option></Form.Select></Form.Group>
-              <Form.Group as={Col} md={4}><Form.Label>Customer / dealer / contact</Form.Label><Form.Control value={form.externalAttendee} onChange={(event) => setForm({ ...form, externalAttendee: event.target.value })} placeholder="Name or company" /></Form.Group>
-              <Form.Group as={Col} md={6}><Form.Label>Invite team members</Form.Label><ReactSelect isMulti classNamePrefix="react-select" options={participantOptions} value={participantOptions.filter((option) => form.attendees.includes(option.value))} onChange={(options) => setForm({ ...form, attendees: options.map((option) => option.value) })} placeholder={participantOptions.length ? 'Select your team' : 'Personal or customer meeting'} /></Form.Group>
-              <Form.Group as={Col} md={6}><Form.Label>Location or meeting link</Form.Label><Form.Control value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} placeholder="Showroom, office, or video link" /></Form.Group>
-              <Form.Group as={Col} xs={12}><Form.Label>Agenda / notes before the meeting</Form.Label><Form.Control as="textarea" rows={3} value={form.agenda} onChange={(event) => setForm({ ...form, agenda: event.target.value })} placeholder="What should be discussed or decided?" /></Form.Group>
-            </Row>
-          </Modal.Body>
-          <Modal.Footer><Button variant="light" onClick={() => setShowSchedule(false)} disabled={saving}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Scheduling...' : 'Schedule Meeting'}</Button></Modal.Footer>
-        </Form>
-      </Modal>
     </>
   )
 }

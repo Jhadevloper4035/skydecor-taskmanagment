@@ -5,6 +5,7 @@ import ReactSelect from 'react-select'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
+import InfoTooltip from '@/components/InfoTooltip'
 import DropzoneFormInput from '@/components/form/DropzoneFormInput'
 import { apiFetch } from '@/helpers/api'
 import { uploadMultipartFiles } from '@/helpers/upload'
@@ -22,6 +23,7 @@ const CreateProject = () => {
   const user = useAuthStore((state) => state.user)
   const [people, setPeople] = useState<Person[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
+  const [selectedDepartments, setSelectedDepartments] = useState<PersonOption[]>([])
   const [members, setMembers] = useState<PersonOption[]>([])
   const [viewers, setViewers] = useState<PersonOption[]>([])
   const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -29,6 +31,7 @@ const CreateProject = () => {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadFailed, setUploadFailed] = useState(false)
   const uploadingRef = useRef(false)
+  const createRequestRef = useRef<{ body: string; key: string } | undefined>(undefined)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
@@ -67,26 +70,35 @@ const CreateProject = () => {
   const createProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (uploadingRef.current || uploadFailed) { setError(uploadFailed ? 'Please upload the failed files again before saving.' : 'Wait for attachments to finish uploading.'); return }
+    if (!selectedDepartments.length) { setError('Select at least one department.'); return }
     const form = event.currentTarget
     const data = new FormData(form)
     setSaving(true)
     setError('')
     setMessage('')
     try {
+      const body = JSON.stringify({
+        name: data.get('name'),
+        description: data.get('description'),
+        departments: selectedDepartments.map((department) => department.value),
+        members: members.map((member) => member.value),
+        viewers: viewers.map((viewer) => viewer.value),
+        attachments,
+      })
+      if (createRequestRef.current?.body !== body) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16))
+        createRequestRef.current = { body, key: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('') }
+      }
       const result = await apiFetch<{ data: Project }>('/projects', {
         method: 'POST',
         token,
-        body: JSON.stringify({
-          name: data.get('name'),
-          description: data.get('description'),
-          department: data.get('department'),
-          members: members.map((member) => member.value),
-          viewers: viewers.map((viewer) => viewer.value),
-          attachments,
-        }),
+        headers: { 'Idempotency-Key': createRequestRef.current.key },
+        body,
       })
+      createRequestRef.current = undefined
       form.reset()
       setMembers([])
+      setSelectedDepartments([])
       setViewers([])
       setAttachments([])
       setMessage(`Project created. Project code: ${result.data.code}`)
@@ -119,7 +131,7 @@ const CreateProject = () => {
             <Card className="border-0 shadow-sm">
               <CardBody className="p-3 p-lg-4">
                 <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4">
-                  <div><h4 className="card-title mb-1">Create Project</h4><div className="text-muted">Add a project and select the team members who will work on it.</div></div>
+                  <div><h4 className="card-title mb-1">Create Project</h4></div>
                   <span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0"><IconifyIcon icon="bx:folder-plus" className="fs-20" /></span>
                 </div>
                 {!departments.length && (
@@ -135,15 +147,8 @@ const CreateProject = () => {
                     </Col>
                     <Col lg={6}>
                       <Form.Group controlId="project-department">
-                        <Form.Label>Department</Form.Label>
-                        <Form.Select name="department" required defaultValue="">
-                          <option value="">Select department</option>
-                          {departments.map((item) => (
-                            <option key={item._id} value={item._id}>
-                              {item.name}
-                            </option>
-                          ))}
-                        </Form.Select>
+                        <Form.Label>Departments</Form.Label><InfoTooltip label="project departments" text="The first selected department is the primary department for project tasks." />
+                        <ReactSelect<PersonOption, true> inputId="project-department" isMulti required value={selectedDepartments} options={departments.map((item) => ({ value: item._id, label: item.name }))} onChange={(selected) => setSelectedDepartments([...selected])} classNamePrefix="react-select" placeholder="Select departments" />
                       </Form.Group>
                     </Col>
                     <Col xs={12}>
@@ -154,7 +159,7 @@ const CreateProject = () => {
                     </Col>
                     <Col xs={12}>
                       <Form.Group controlId="project-members">
-                        <Form.Label>Project collaborators</Form.Label>
+                        <Form.Label>Project collaborators</Form.Label><InfoTooltip label="project collaborators" text="Collaborators can create project tasks within their assignment permissions." />
                         <ReactSelect<PersonOption, true>
                           inputId="project-members"
                           classNamePrefix="react-select"
@@ -164,12 +169,11 @@ const CreateProject = () => {
                           onChange={(selected) => setMembers([...selected])}
                           placeholder="Select collaborators"
                         />
-                        <Form.Text>Collaborators can create project tasks within their assignment permissions.</Form.Text>
                       </Form.Group>
                     </Col>
                     <Col xs={12}>
                       <Form.Group controlId="project-viewers">
-                        <Form.Label>Project viewers</Form.Label>
+                        <Form.Label>Project viewers</Form.Label><InfoTooltip label="project viewers" text="Viewers can see project updates and tasks they have permission to view." />
                         <ReactSelect<PersonOption, true>
                           inputId="project-viewers"
                           classNamePrefix="react-select"
@@ -179,11 +183,11 @@ const CreateProject = () => {
                           onChange={(selected) => setViewers([...selected])}
                           placeholder="Select viewers"
                         />
-                        <Form.Text>Viewers can see project updates and tasks they have permission to view.</Form.Text>
                       </Form.Group>
                     </Col>
                     <Col xs={12}>
-                      <DropzoneFormInput label="Project attachments (optional)" labelClassName="fs-14 mb-1" iconProps={{ icon: 'bx:cloud-upload', height: 34, width: 34 }} text="Drag & drop files here, or browse" helpText={<span className="text-muted fs-13">PDF, Office documents, CSV, TXT and images. Up to 5 files per upload, 10 MB each; 10 files per project.</span>} showPreview={false} onFileUpload={uploadFiles} />
+                      <div className="mb-1"><span className="fs-14">Project attachments (optional)</span><InfoTooltip label="project attachments" text="PDF, Office documents, CSV, TXT and images. Up to 5 files per upload, 10 MB each; 10 files per project." /></div>
+                      <DropzoneFormInput iconProps={{ icon: 'bx:cloud-upload', height: 34, width: 34 }} text="Drag & drop files here, or browse" showPreview={false} onFileUpload={uploadFiles} />
                       {uploading && <p role="status" className="text-muted mt-2 mb-0">Uploading attachments… {uploadProgress}%</p>}
                       {uploadFailed && <Button type="button" variant="link" className="px-0" onClick={() => { setUploadFailed(false); setError('') }}>Continue without the failed upload</Button>}
                       {attachments.length > 0 && <div className="attachment-list mt-3">{attachments.map((file) => <div className="attachment-row" key={file.key}><span className="attachment-icon"><IconifyIcon icon="bx:paperclip" /></span><span className="attachment-meta"><span className="attachment-name">{file.originalName || 'Attachment'}</span></span><Button variant="link" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((item) => item.key !== file.key))} aria-label={`Remove ${file.originalName || 'attachment'}`}><IconifyIcon icon="bx:x" /></Button></div>)}</div>}

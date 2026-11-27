@@ -7,6 +7,7 @@ import {
   getTask,
   getMyCompletionSummary,
   getProjectTaskSummary,
+  getDashboardTaskSummary,
   listArchivedTasks,
   listReviewQueue,
   listTaskLeaderboard,
@@ -26,6 +27,13 @@ import { authenticate, authorizeRoles } from '../middleware/auth.middleware.js';
 export const taskRouter = Router();
 
 taskRouter.use(asyncHandler(authenticate));
+export function restrictAdminTaskChanges(req, res, next) {
+  if (req.user.role === 'admin' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return res.status(403).json({ error: { message: 'Administrators have read-only task access' } });
+  }
+  return next();
+}
+taskRouter.use(restrictAdminTaskChanges);
 taskRouter.get('/', asyncHandler(listTasks));
 taskRouter.get('/assignees', asyncHandler(listTaskAssignees));
 taskRouter.get('/participants', asyncHandler(listTaskParticipants));
@@ -33,6 +41,7 @@ taskRouter.get('/reviews', asyncHandler(listReviewQueue));
 taskRouter.get('/leaderboard', asyncHandler(listTaskLeaderboard));
 taskRouter.get('/archived', asyncHandler(listArchivedTasks));
 taskRouter.get('/my-completion-summary', authorizeRoles('manager'), asyncHandler(getMyCompletionSummary));
+taskRouter.get('/dashboard-summary', asyncHandler(getDashboardTaskSummary));
 taskRouter.get('/project/:projectId/summary', asyncHandler(getProjectTaskSummary));
 taskRouter.post('/', asyncHandler(createTask));
 taskRouter.get('/:id/children', asyncHandler(listTaskChildren));

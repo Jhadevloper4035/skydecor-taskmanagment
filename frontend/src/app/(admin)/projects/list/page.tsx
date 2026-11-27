@@ -7,7 +7,7 @@ import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
 
 type Department = { _id: string; name: string }
-type Project = { _id: string; name: string; code: string; department?: Department; owner?: { name: string }; members?: { _id: string; name: string }[] }
+type Project = { _id: string; name: string; code: string; department?: Department; departments?: Department[]; owner?: { name: string }; members?: { _id: string; name: string }[] }
 
 export default function ProjectList() {
   const token = useAuthStore((state) => state.token)
@@ -43,7 +43,7 @@ export default function ProjectList() {
     <PageMetaData title="Projects" /><PageBreadcrumb subName="Project Management" title="Projects" />
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
     <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4">
-      <div className="border-bottom pb-3 mb-4"><h4 className="card-title mb-1">Projects</h4><p className="text-muted mb-0">Find a project and open it to track milestones and tasks.</p></div>
+      <div className="border-bottom pb-3 mb-4"><h4 className="card-title mb-1">Projects</h4></div>
       <Row className="g-3 mb-4">
         <Form.Group as={Col} md={5} controlId="project-search"><Form.Label>Search</Form.Label><Form.Control value={search} maxLength={100} placeholder="Project name or code" onChange={(event) => { setSearch(event.target.value); setPage(1) }} /></Form.Group>
         <Form.Group as={Col} md={4} controlId="project-department-filter"><Form.Label>Department</Form.Label><Form.Select value={department} onChange={(event) => { setDepartment(event.target.value); setPage(1) }}><option value="">All departments</option>{departments.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}</Form.Select></Form.Group>
@@ -51,10 +51,10 @@ export default function ProjectList() {
       </Row>
       {loading ? <p role="status">Loading projects…</p> : !error && (projects.length ? <>
         <Table responsive hover className="align-middle mb-0">
-          <thead className="table-light"><tr><th className="py-3">Project</th><th className="py-3">Department</th><th className="py-3">Owner</th><th className="py-3">Collaborators</th><th className="py-3 text-end">Action</th></tr></thead>
+          <thead className="table-light"><tr><th className="py-3">Project</th><th className="py-3">Departments</th><th className="py-3">Owner</th><th className="py-3">Collaborators</th><th className="py-3 text-end">Action</th></tr></thead>
           <tbody>{projects.map((project) => <tr key={project._id}>
             <td className="py-3"><Link to={`/projects/${project._id}`} className="fw-semibold">{project.name}</Link><div className="text-muted fs-13">{project.code}</div></td>
-            <td className="py-3">{project.department?.name || '—'}</td>
+            <td className="py-3">{project.departments?.length ? project.departments.map((item) => item.name).join(', ') : project.department?.name || '—'}</td>
             <td className="py-3">{project.owner?.name || '—'}</td>
             <td className="py-3">{project.members?.length ? project.members.map((member) => <div key={member._id}>{member.name}</div>) : '—'}</td>
             <td className="py-3 text-end text-nowrap"><Link className="btn btn-outline-primary btn-sm" to={`/projects/${project._id}`}>View project</Link></td>

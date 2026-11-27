@@ -4,6 +4,7 @@ import { Alert, Button, Card, CardBody, Col, Form, Row, Table } from 'react-boot
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
+import InfoTooltip from '@/components/InfoTooltip'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
 
@@ -59,21 +60,23 @@ const Departments = () => {
     <PageBreadcrumb subName="Project Management" title="Departments" />
     {error && <Alert variant="danger" role="alert">{error} <Button variant="link" size="sm" onClick={load}>Retry</Button></Alert>}
     {message && <Alert variant="success" role="status">{message}</Alert>}
-    {loading ? <p role="status">Loading departments…</p> : <Row className="g-3">
-      <Col xl={5}><Card className="border-0 shadow-sm h-100"><CardBody className="p-3 p-lg-4">
-        <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4"><div><h4 className="card-title mb-1">Create Department</h4><div className="text-muted">Add a department for your projects.</div></div><span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0"><IconifyIcon icon="bx:buildings" className="fs-20" /></span></div>
+    {loading ? <p role="status">Loading departments…</p> : <>
+      <Card className="border-0 shadow-sm mb-3"><CardBody className="p-3 p-lg-4">
+        <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4"><div><h4 className="card-title mb-1">Create Department</h4></div><span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0"><IconifyIcon icon="bx:buildings" className="fs-20" /></span></div>
         <Form onSubmit={createDepartment}>
-          <Form.Group className="mb-3" controlId="department-name"><Form.Label>Department name</Form.Label><Form.Control name="name" placeholder="Marketing" maxLength={120} required /></Form.Group>
-          <Form.Group className="mb-3" controlId="department-code"><Form.Label>Department code</Form.Label><Form.Control name="code" placeholder="MARKETING" pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,29}" maxLength={30} required /><Form.Text>2–30 letters, numbers, hyphens or underscores.</Form.Text></Form.Group>
-          <Form.Group className="mb-3" controlId="department-manager"><Form.Label>Department manager (optional)</Form.Label><Form.Select name="manager" defaultValue=""><option value="">No manager assigned</option>{managers.map((person) => <option key={person._id} value={person._id}>{person.name} ({person.role})</option>)}</Form.Select></Form.Group>
-          <Button className="mt-2" type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create department'}</Button>
+          <Row className="g-3">
+            <Form.Group as={Col} lg={6} controlId="department-name"><Form.Label>Department name</Form.Label><Form.Control name="name" placeholder="Marketing" maxLength={120} required /></Form.Group>
+            <Form.Group as={Col} lg={6} controlId="department-code"><Form.Label>Department code</Form.Label><InfoTooltip label="department code" text="Use 2–30 letters, numbers, hyphens or underscores." /><Form.Control name="code" placeholder="MARKETING" pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,29}" title="Use 2–30 letters, numbers, hyphens or underscores." maxLength={30} required /></Form.Group>
+            <Form.Group as={Col} lg={6} controlId="department-manager"><Form.Label>Department manager (optional)</Form.Label><Form.Select name="manager" defaultValue=""><option value="">No manager assigned</option>{managers.map((person) => <option key={person._id} value={person._id}>{person.name} ({person.role})</option>)}</Form.Select></Form.Group>
+          </Row>
+          <Button className="mt-4" type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create department'}</Button>
         </Form>
-      </CardBody></Card></Col>
-      <Col xl={7}><Card className="border-0 shadow-sm h-100"><CardBody className="p-3 p-lg-4">
+      </CardBody></Card>
+      <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4">
         <h4 className="card-title border-bottom pb-3 mb-4">Departments</h4>
         {!departments.length ? <p className="text-muted mb-0">No departments yet.</p> : <Table responsive hover className="align-middle mb-0"><thead><tr><th>Name</th><th>Code</th><th>Manager</th></tr></thead><tbody>{departments.map((department) => <tr key={department._id}><td>{department.name}</td><td>{department.code}</td><td>{department.manager?.name || '—'}</td></tr>)}</tbody></Table>}
-      </CardBody></Card></Col>
-    </Row>}
+      </CardBody></Card>
+    </>}
     </Col></Row>
   </>
 }

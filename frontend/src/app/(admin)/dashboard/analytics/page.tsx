@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Badge, Card, CardBody, Col, ProgressBar, Row, Table } from 'react-bootstrap'
 import { Link } from 'react-router-dom'
 
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import Spinner from '@/components/Spinner'
+import DashboardReminders from '@/components/DashboardReminders'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
 import type { ApexOptions } from 'apexcharts'
 import type { UserType } from '@/types/auth'
+import type { DashboardTaskSummary } from '@/types/dashboard'
 import ReactApexChart from 'react-apexcharts'
 
 type TaskUser = Pick<UserType, '_id' | 'name' | 'email' | 'role' | 'status'>
@@ -26,17 +28,12 @@ type Task = {
 }
 
 const taskStatuses = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done']
-const personId = (person?: string | TaskUser | null) => (person && typeof person === 'object' ? person._id : person || '')
-const personRole = (person?: string | TaskUser | null) => (person && typeof person === 'object' ? person.role : 'unassigned')
-const dayKey = (value: string | Date) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
-const isToday = (value?: string) => Boolean(value && dayKey(value) === dayKey(new Date()))
-const isOverdue = (task: Task) => Boolean(task.dueDate && task.status !== 'Done' && new Date(task.dueDate).getTime() < Date.now() && !isToday(task.dueDate))
 const statusColor = (status: string) => (status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : ['In Progress', 'Review', 'Testing'].includes(status) ? 'warning' : 'primary')
 
 const AdminDashboard = () => {
   const token = useAuthStore((state) => state.token)
   const role = useAuthStore((state) => state.user?.role)
-  const [tasks, setTasks] = useState<Task[]>([])
+  const [summary, setSummary] = useState<DashboardTaskSummary<Task>>()
   const [users, setUsers] = useState<TaskUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -47,37 +44,22 @@ const AdminDashboard = () => {
     setLoading(true)
     setError('')
     Promise.all([
-      apiFetch<{ data: Task[] }>('/tasks', { token }),
+      apiFetch<{ data: DashboardTaskSummary<Task> }>('/tasks/dashboard-summary', { token }),
       apiFetch<{ data: TaskUser[] }>('/tasks/assignees', { token }),
     ])
       .then(([taskRes, userRes]) => {
-        setTasks(Array.isArray(taskRes.data) ? taskRes.data : [])
+        setSummary(taskRes.data)
         setUsers(Array.isArray(userRes.data) ? userRes.data : [])
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load task dashboard'))
       .finally(() => setLoading(false))
   }, [token])
 
-  const openTasks = tasks.filter((task) => task.status !== 'Done')
-  const overdueTasks = openTasks.filter(isOverdue)
-  const dueTodayTasks = openTasks.filter((task) => isToday(task.dueDate))
-  const blockedTasks = openTasks.filter((task) => task.status === 'Blocked')
-  const doneTasks = tasks.filter((task) => task.status === 'Done')
-  const completion = tasks.length ? Math.round((doneTasks.length / tasks.length) * 100) : 0
-  const completionPerformance = tasks.reduce(
-    (counts, task) => {
-      if (task.status !== 'Done' || !task.dueDate || !task.completedAt) return counts
-
-      const dueAt = Date.parse(task.dueDate)
-      const completedAt = Date.parse(task.completedAt)
-      if (!Number.isFinite(dueAt) || !Number.isFinite(completedAt)) return counts
-
-      if (completedAt <= dueAt) counts.onTime += 1
-      else counts.delayed += 1
-      return counts
-    },
-    { onTime: 0, delayed: 0 },
-  )
+  const groups = summary?.assignees || []
+  const count = (field: 'total' | 'open' | 'done' | 'dueToday' | 'overdue' | 'onTime' | 'late') => groups.reduce((total, group) => total + group[field], 0)
+  const totalTasks = count('total')
+  const completion = totalTasks ? Math.round((count('done') / totalTasks) * 100) : 0
+  const completionPerformance = { onTime: count('onTime'), delayed: count('late') }
   const completionChartOptions: ApexOptions = {
     labels: ['Completed on time', 'Completed late'],
     colors: ['#22c55e', '#ef4444'],
@@ -85,45 +67,23 @@ const AdminDashboard = () => {
     dataLabels: { enabled: true, formatter: (value) => `${Math.round(Number(value))}%` },
     tooltip: { y: { formatter: (value) => `${value} task${Number(value) === 1 ? '' : 's'}` } },
   }
-
-  const priorityTasks = useMemo(
-    () =>
-      [...openTasks]
-        .sort((a, b) => {
-          const priority = Number(b.priority === 'Critical') - Number(a.priority === 'Critical') || Number(b.priority === 'High') - Number(a.priority === 'High')
-          return priority || new Date(a.dueDate || a.createdAt || 0).getTime() - new Date(b.dueDate || b.createdAt || 0).getTime()
-        })
-        .slice(0, 8),
-    [openTasks],
-  )
-
+  const priorityTasks = summary?.priorityTasks || []
   const workload = users.map((user) => {
-    const assigned = tasks.filter((task) => personId(task.assignee) === user._id)
-    const open = assigned.filter((task) => task.status !== 'Done')
-    return { user, total: assigned.length, open: open.length, pending: open.filter((task) => task.status === 'To Do').length, overdue: open.filter(isOverdue).length }
+    const group = groups.find((item) => item._id === user._id)
+    return { user, total: group?.total || 0, open: group?.open || 0, pending: group?.pending || 0, overdue: group?.overdue || 0 }
   })
-
-  const groupWorkload = [...new Set(users.map((user) => user.role).filter(Boolean))]
-    .sort()
-    .map((group) => {
-      const assigned = tasks.filter((task) => personRole(task.assignee) === group)
-      const open = assigned.filter((task) => task.status !== 'Done')
-      return {
-        group,
-        members: users.filter((user) => user.role === group).length,
-        total: assigned.length,
-        open: open.length,
-        pending: open.filter((task) => task.status === 'To Do').length,
-        overdue: open.filter(isOverdue).length,
-      }
-    })
-
+  const groupWorkload = [...new Set(users.map((user) => user.role).filter(Boolean))].sort().map((role) => {
+    const members = workload.filter((item) => item.user.role === role)
+    const sum = (field: 'total' | 'open' | 'pending' | 'overdue') => members.reduce((total, item) => total + item[field], 0)
+    return { group: role, members: members.length, total: sum('total'), open: sum('open'), pending: sum('pending'), overdue: sum('overdue') }
+  })
+  const blocked = summary?.statuses.find((item) => item._id === 'Blocked')?.count || 0
   const stats = [
-    { label: 'Open Tasks', value: openTasks.length, note: 'Active work', bg: 'primary' },
-    { label: 'Due Today', value: dueTodayTasks.length, note: 'Today', bg: 'warning' },
-    { label: 'Exceeded Deadline', value: overdueTasks.length, note: 'Needs action', bg: overdueTasks.length ? 'danger' : 'success' },
-    { label: 'Blocked', value: blockedTasks.length, note: 'Unblock', bg: blockedTasks.length ? 'danger' : 'success' },
-    { label: 'Completed', value: doneTasks.length, note: `${completion}% done`, bg: 'success' },
+    { label: 'Open Tasks', value: count('open'), note: 'Active work', bg: 'primary' },
+    { label: 'Due Today', value: count('dueToday'), note: 'Today', bg: 'warning' },
+    { label: 'Exceeded Deadline', value: count('overdue'), note: 'Needs action', bg: count('overdue') ? 'danger' : 'success' },
+    { label: 'Blocked', value: blocked, note: 'Unblock', bg: blocked ? 'danger' : 'success' },
+    { label: 'Completed', value: count('done'), note: `${completion}% done`, bg: 'success' },
     { label: 'Assignees', value: users.length, note: 'Active team', bg: 'secondary' },
   ]
 
@@ -131,6 +91,7 @@ const AdminDashboard = () => {
     <>
       <PageBreadcrumb title="Admin Dashboard" subName="Task Management" />
       <PageMetaData title="Admin Dashboard" />
+      <DashboardReminders />
 
       <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-4">
         <div className="text-muted">Team task overview for ownership, priority, deadlines, and blockers.</div>
@@ -142,7 +103,7 @@ const AdminDashboard = () => {
       </div>
 
       {error && <Alert variant="danger">{error}</Alert>}
-      {loading && !tasks.length ? (
+      {loading && !summary ? (
         <div className="text-center py-5">
           <Spinner className="spinner-border-sm me-2" tag="span" />
           <span className="text-muted">Loading task dashboard...</span>
@@ -206,8 +167,8 @@ const AdminDashboard = () => {
               <h4 className="card-title mb-1">Status Flow</h4>
               <div className="text-muted mb-3">Current work by task status.</div>
               {taskStatuses.map((status) => {
-                const count = tasks.filter((task) => task.status === status).length
-                const percent = tasks.length ? Math.round((count / tasks.length) * 100) : 0
+                const count = summary?.statuses.find((item) => item._id === status)?.count || 0
+                const percent = totalTasks ? Math.round((count / totalTasks) * 100) : 0
                 return (
                   <div className="mb-3" key={status}>
                     <div className="d-flex justify-content-between mb-1">

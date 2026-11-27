@@ -5,6 +5,7 @@ import { toast } from 'react-toastify'
 import Swal from 'sweetalert2'
 
 import DropzoneFormInput from '@/components/form/DropzoneFormInput'
+import InfoTooltip from '@/components/InfoTooltip'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
@@ -140,8 +141,7 @@ const TODO = () => {
   const [reviewSavingId, setReviewSavingId] = useState('')
   const [error, setError] = useState('')
   const isTodoPage = pathname.includes('/apps/todo')
-  const canAssign = !isTodoPage && ['admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
-  const canDelete = !isTodoPage && user?.role === 'admin'
+  const canAssign = !isTodoPage && ['director', 'manager', 'team-lead'].includes(user?.role || '')
   const isAdminPanel = user?.role === 'admin'
   const isDirectorPanel = user?.role === 'director'
   const isManagerPanel = user?.role === 'manager'
@@ -266,9 +266,8 @@ const TODO = () => {
     setFromDateFilter('')
     setToDateFilter('')
   }
-  const canEditTask = (todo: SalesTodo) => (isAdminPanel || [todo.createdBy, todo.accountableOwner]
+  const canEditTask = (todo: SalesTodo) => !isAdminPanel && [todo.createdBy, todo.accountableOwner]
     .some((person) => personId(person) === user?._id)
-  )
   const canReassignTask = (todo: SalesTodo) => canEditTask(todo) || personId(todo.assignee) === user?._id
   const panelStats = isAdminPanel || isDirectorPanel
     ? [
@@ -715,8 +714,7 @@ const TODO = () => {
         <CardBody className={isTodoPage ? 'pb-0' : undefined}>
           {!isTodoPage && <div className="d-flex align-items-center justify-content-between gap-3 flex-wrap mb-3">
             <div>
-              <h4 className="card-title mb-1">{pageTitle}</h4>
-              <div className="text-muted">{panelDescription}</div>
+              <h4 className="card-title mb-1">{pageTitle}<InfoTooltip label={pageTitle} text={panelDescription} /></h4>
             </div>
             <Badge bg="light" text="dark">
               {visibleTodos.length} {itemName.toLowerCase()}s
@@ -1056,12 +1054,8 @@ const TODO = () => {
                       )}
                     </td>}
                     {!isTodoPage && !isAssignedToMePage && <td className="text-center">
-                      {isCreatedByMePage ? (
+                      {!isAdminPanel && isCreatedByMePage ? (
                         <Button variant="soft-danger" size="sm" type="button" onClick={() => confirmTaskDeletion(todo)} aria-label={`Delete ${todo.title}`}>
-                          <IconifyIcon icon="bx:trash" className="fs-16" />
-                        </Button>
-                      ) : canDelete ? (
-                        <Button variant="soft-danger" size="sm" type="button" onClick={() => setDeleteTarget(todo)}>
                           <IconifyIcon icon="bx:trash" className="fs-16" />
                         </Button>
                       ) : '-'}

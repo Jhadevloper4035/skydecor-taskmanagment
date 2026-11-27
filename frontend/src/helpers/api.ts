@@ -24,6 +24,8 @@ export async function apiFetch<T>(path: string, { token, headers, skipRefresh, .
 
   if (!response.ok) {
     if (response.status === 401 && !skipRefresh) {
+      const currentToken = useAuthStore.getState().token
+      if (currentToken && currentToken !== authToken) return apiFetch<T>(path, { token: currentToken, headers, skipRefresh: true, ...options })
       const session = await useAuthStore.getState().refresh()
       return apiFetch<T>(path, { token: session.token, headers, skipRefresh: true, ...options })
     }

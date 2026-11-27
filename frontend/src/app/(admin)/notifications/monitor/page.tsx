@@ -3,12 +3,16 @@ import { Alert, Badge, Button, Card, CardBody, Col, Form, Row, Table } from 'rea
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import { apiFetch } from '@/helpers/api'
+import { useAuthStore } from '@/store/authStore'
 
 type Delivery = { _id: string; user?: { name?: string; email?: string; status?: string }; channel: string; title?: string; status: string; createdAt: string; sentAt?: string; failedAt?: string; nextAttemptAt?: string; deliveryAttempts?: number; failureCode?: string }
 type MonitorData = { items: Delivery[]; total: number; page: number; limit: number; emailConfigured: boolean; counts: { _id: { channel: string; status: string }; count: number }[] }
+type ServiceHealth = { database: string; storage: { status: string; checkedAt?: string }; workers: Record<string, { status: string; lastCompletedAt?: string }>; emailConfigured: boolean; pendingNotificationRecords: Record<string, number>; email: { lastAcceptedAt?: string; lastFailureAt?: string; failureCode?: string; failedCount: number } }
 const date = (value?: string) => value ? new Date(value).toLocaleString() : '—'
 
 const NotificationMonitor = () => {
+  const isSuperadmin = useAuthStore((state) => state.user?.role === 'superadmin')
+  const [health, setHealth] = useState<ServiceHealth>()
   const [channel, setChannel] = useState('all')
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
@@ -29,6 +33,10 @@ const NotificationMonitor = () => {
   }, [channel, status, page])
 
   useEffect(() => { load() }, [load])
+  const loadHealth = useCallback(() => {
+    if (isSuperadmin) apiFetch<{ data: ServiceHealth }>('/notifications/service-health').then((result) => setHealth(result.data)).catch(() => setHealth(undefined))
+  }, [isSuperadmin])
+  useEffect(() => { loadHealth() }, [loadHealth])
 
   const retry = async (item: Delivery) => {
     if (!window.confirm('Queue this failed email for another attempt? The recipient may receive a duplicate if the previous attempt succeeded without confirmation.')) return
@@ -43,11 +51,15 @@ const NotificationMonitor = () => {
   const count = (channelName: string, statuses: string[]) => data?.counts.filter((entry) => entry._id.channel === channelName && statuses.includes(entry._id.status)).reduce((sum, entry) => sum + entry.count, 0) ?? 0
 
   return <>
-    <PageBreadcrumb subName="Admin" title="Notification Monitor" />
+    <PageBreadcrumb subName="Superadmin" title="Notification Monitor" />
     <PageMetaData title="Notification Monitor" />
-    <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3"><div><h3 className="mb-1">Notification Monitor</h3><p className="text-muted mb-0">Monitor in-app notifications and email delivery attempts.</p></div><Button variant="outline-primary" onClick={load} disabled={loading}>Refresh</Button></div>
+    <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3"><div><h3 className="mb-1">Notification Monitor</h3><p className="text-muted mb-0">Monitor in-app notifications and email delivery attempts.</p></div><Button variant="outline-primary" onClick={() => { load(); loadHealth() }} disabled={loading}>Refresh</Button></div>
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
     {message && <Alert variant="success" role="status">{message}</Alert>}
+    {isSuperadmin && <Alert variant={health?.database === 'connected' ? 'info' : 'warning'}>Database: {health?.database || 'unavailable'} · Email: {health ? (health.emailConfigured ? 'configured' : 'not configured') : 'unknown'}. Email configuration does not confirm delivery.</Alert>}
+    {health && <Alert variant={health.storage.status === 'unreachable' || Object.values(health.workers).some((worker) => worker.status === 'unhealthy') ? 'warning' : 'info'}>Storage bucket: {health.storage.status} (last checked: {date(health.storage.checkedAt)}). Worker scans: {Object.entries(health.workers).map(([name, worker]) => `${name}: ${worker.status}`).join(' · ') || 'not started'}. Scan completion does not confirm delivery; a bucket check does not test uploads or downloads.</Alert>}
+    {health && <Alert variant={health.email.failedCount ? 'warning' : 'info'}>Email server last accepted a message: {date(health.email.lastAcceptedAt)}. {health.email.failedCount ? `${health.email.failedCount} failed email(s); latest failure: ${date(health.email.lastFailureAt)} (${health.email.failureCode || 'unknown'}). Filter the list below to review and retry.` : 'No failed emails currently recorded.'} Server acceptance does not confirm delivery to the recipient.</Alert>}
+    {isSuperadmin && health && Object.values(health.pendingNotificationRecords || {}).some(Boolean) && <Alert variant="warning">Notifications are waiting to be queued for {Object.entries(health.pendingNotificationRecords).filter(([, count]) => count).map(([type, count]) => `${count} ${type}`).join(', ')}. The service will retry automatically.</Alert>}
     {data && !data.emailConfigured && <Alert variant="warning">Email is not configured. Configure SMTP before retrying failed emails.</Alert>}
     <Row className="g-3 mb-3">
       {[['Queued emails', count('email', ['pending', 'processing'])], ['Failed emails', count('email', ['failed'])], ['Emails sent', count('email', ['sent', 'delivered', 'read'])], ['In-app notifications', count('in-app', ['sent', 'delivered', 'read'])]].map(([label, value]) => <Col sm={6} xl={3} key={label}><Card className="h-100 mb-0"><CardBody><div className="text-muted">{label}</div><div className="fs-3 fw-semibold mt-1">{loading && !data ? '—' : value}</div></CardBody></Card></Col>)}

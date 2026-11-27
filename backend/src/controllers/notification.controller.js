@@ -6,7 +6,7 @@ import { env } from '../config/env.js';
 import { recordAudit } from '../services/audit.service.js';
 
 const UNREAD_STATUSES = ['sent', 'delivered'];
-const ADMIN_ROLES = ['admin'];
+const MONITOR_ROLES = ['superadmin'];
 
 function senderFrom(user) {
   if (!user) return null;
@@ -68,6 +68,12 @@ export async function listUnreadNotifications(req, res) {
   return res.json({ data: await withSenderMetadata(notifications), unreadCount });
 }
 
+export async function listReminderNotifications(req, res) {
+  const reminders = await Notification.find({ user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES }, 'metadata.type': { $in: ['task.deadline-reminder', 'meeting.reminder'] } })
+    .select('title body metadata createdAt').sort({ createdAt: -1, _id: -1 }).limit(10).lean();
+  return res.json({ data: reminders });
+}
+
 export async function listNotificationHistory(req, res) {
   const notifications = await Notification.find({
     user: req.user._id,
@@ -96,8 +102,8 @@ export async function markNotificationsRead(req, res) {
 }
 
 export async function listFailedEmailNotifications(req, res) {
-  if (!ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
-  const notifications = await Notification.find({ channel: 'email', status: 'failed', deliveryAttempts: { $gte: 5 } })
+  if (!MONITOR_ROLES.includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  const notifications = await Notification.find({ channel: 'email', status: 'failed', $or: [{ deliveryAttempts: { $gte: 5 } }, { failureCode: 'RECIPIENT_UNAVAILABLE' }] })
     .populate('user', 'name email role')
     .sort({ failedAt: -1 })
     .limit(100)
@@ -106,7 +112,7 @@ export async function listFailedEmailNotifications(req, res) {
 }
 
 export async function monitorNotifications(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (!MONITOR_ROLES.includes(req.user?.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
   const { channel = 'all', status = 'all', page = '1' } = req.query;
   const channels = ['all', 'email', 'in-app'];
   const statuses = ['all', 'pending', 'processing', 'sent', 'delivered', 'read', 'failed', 'cancelled'];
@@ -126,7 +132,7 @@ export async function monitorNotifications(req, res) {
 }
 
 export async function retryFailedEmail(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (!MONITOR_ROLES.includes(req.user?.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid notification ID' } });
   if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
   const notification = await Notification.findOne({ _id: req.params.id, channel: 'email', status: 'failed' }).select('user');

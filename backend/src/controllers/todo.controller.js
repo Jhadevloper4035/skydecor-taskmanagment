@@ -50,7 +50,7 @@ export async function listTodos(req, res) {
     .populate('assignedTo', 'name email role status')
     .populate('createdBy', 'name email role status')
     .populate('completedBy', 'name email role status')
-    .sort({ dueDate: 1, createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .limit(100);
 
   res.json({ data: await Promise.all(todos.map(todoResponse)) });

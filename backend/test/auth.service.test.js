@@ -150,12 +150,62 @@ test('refresh token reuse revokes active user sessions', async () => {
 
   AuthSession.findOneAndUpdate = () => ({ populate: async () => null });
   AuthSession.findOne = () => ({ populate: async () => session });
+  let versionUpdate;
+  User.updateOne = async (filter, update) => { versionUpdate = { filter, update }; return { modifiedCount: 1 }; };
   AuthSession.updateMany = async (filter) => {
     revokeFilter = filter;
   };
 
   assert.equal(await rotateSession('used-refresh-token', { get: () => '', ip: '127.0.0.1' }), null);
-  assert.deepEqual(revokeFilter, { user: 'user-1', revokedAt: null });
+  assert.deepEqual(versionUpdate.filter, { _id: 'user-1', sessionVersion: null });
+  assert.ok(versionUpdate.update.$set.sessionVersion);
+  assert.deepEqual(revokeFilter, { user: 'user-1', sessionVersion: null, revokedAt: null });
+});
+
+test('concurrent token reuse invalidates a replacement created after session revocation', async () => {
+  const user = { _id: 'user-1', id: 'user-1', role: 'sales', status: 'active', sessionVersion: 'original' };
+  const originalSession = { user: { ...user }, sessionVersion: 'original', accessTokenJti: 'old-jti' };
+  let claimed = false;
+  let allowCreate;
+  let createStarted;
+  const creating = new Promise((resolve) => { createStarted = resolve; });
+  const proceed = new Promise((resolve) => { allowCreate = resolve; });
+  let created;
+  AuthSession.findOneAndUpdate = () => ({ populate: async () => { if (claimed) return null; claimed = true; return originalSession; } });
+  AuthSession.findOne = () => ({ populate: async () => ({ ...originalSession, revokedAt: new Date() }) });
+  AuthSession.create = async (value) => { createStarted(); await proceed; created = value; return value; };
+  BlockedToken.updateOne = async () => ({});
+  BlockedToken.exists = async () => false;
+  User.updateOne = async (filter, update) => {
+    assert.equal(filter.sessionVersion, 'original');
+    user.sessionVersion = update.$set.sessionVersion;
+    return { modifiedCount: 1 };
+  };
+  AuthSession.updateMany = async (filter) => { assert.equal(filter.sessionVersion, 'original'); return {}; };
+  User.findById = () => ({ select: async () => user });
+  const request = { get: () => '', ip: '127.0.0.1' };
+  const first = rotateSession('same-refresh-token', request);
+  await creating;
+  assert.equal(await rotateSession('same-refresh-token', request), null);
+  allowCreate();
+  const result = await first;
+  assert.equal(created.sessionVersion, 'original');
+  assert.notEqual(user.sessionVersion, 'original');
+  let error;
+  await authenticate({ get: () => `Bearer ${result.accessToken}` }, {}, (value) => { error = value; });
+  assert.equal(error?.statusCode, 401);
+  AuthSession.findOneAndUpdate = () => ({ populate: async () => ({ ...created, user: { ...user } }) });
+  assert.equal(await rotateSession(result.refreshToken, request), null);
+});
+
+test('reusing a token from an already invalidated version does not revoke new sessions', async () => {
+  AuthSession.findOneAndUpdate = () => ({ populate: async () => null });
+  AuthSession.findOne = () => ({ populate: async () => ({ user: { _id: 'user-1' }, sessionVersion: 'old', revokedAt: new Date() }) });
+  User.updateOne = async () => ({ modifiedCount: 0 });
+  let revoked = false;
+  AuthSession.updateMany = async () => { revoked = true; };
+  assert.equal(await rotateSession('old-token', { get: () => '', ip: '127.0.0.1' }), null);
+  assert.equal(revoked, false);
 });
 
 test('login accepts mobile number as user id', async () => {
@@ -251,6 +301,7 @@ test('password reset consumes the OTP, updates the hash, and revokes sessions', 
   assert.deepEqual(userUpdate.filter, { _id: 'user-1' });
   assert.equal(await verifyPassword('new-secret-password', userUpdate.update.$set.passwordHash), true);
   assert.ok(userUpdate.update.$set.passwordChangedAt instanceof Date);
+  assert.match(userUpdate.update.$set.sessionVersion, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(revokedFilter, { user: 'user-1', revokedAt: null });
   assert.deepEqual(audit, { entityType: 'user', entityId: 'user-1', action: 'password-reset', actor: 'user-1', details: 'Password reset verified by email OTP' });
   assert.equal(response.clearedCookie, 'sales_crm_refresh');
@@ -286,6 +337,7 @@ test('password change verifies the current password before revoking sessions', a
   );
 
   assert.equal(await verifyPassword('new-secret-password', userUpdate.update.$set.passwordHash), true);
+  assert.match(userUpdate.update.$set.sessionVersion, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(revokedFilter, { user: 'user-1', revokedAt: null });
   assert.match(response.body.data.message, /Password changed/);
 });

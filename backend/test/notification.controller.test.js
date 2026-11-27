@@ -150,9 +150,9 @@ test('mark all read clears every unread in-app notification for the current user
   assert.equal(response.body.data.modifiedCount, 25);
 });
 
-test('only administrators can view email deliveries that exhausted retries', async () => {
+test('only superadmins can view email deliveries that exhausted retries', async () => {
   const denied = res();
-  await listFailedEmailNotifications({ user: { _id: 'user-1', role: 'sales' } }, denied);
+  await listFailedEmailNotifications({ user: { _id: 'user-1', role: 'admin' } }, denied);
   assert.equal(denied.statusCode, 403);
 
   let query;
@@ -166,8 +166,8 @@ test('only administrators can view email deliveries that exhausted retries', asy
     };
   };
   const allowed = res();
-  await listFailedEmailNotifications({ user: { _id: 'admin-1', role: 'admin' } }, allowed);
+  await listFailedEmailNotifications({ user: { _id: 'superadmin-1', role: 'superadmin' } }, allowed);
 
-  assert.deepEqual(query, { channel: 'email', status: 'failed', deliveryAttempts: { $gte: 5 } });
+  assert.deepEqual(query, { channel: 'email', status: 'failed', $or: [{ deliveryAttempts: { $gte: 5 } }, { failureCode: 'RECIPIENT_UNAVAILABLE' }] });
   assert.deepEqual(allowed.body.data, [{ _id: 'email-1', status: 'failed' }]);
 });

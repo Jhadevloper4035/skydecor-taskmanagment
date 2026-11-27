@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import mongoose from 'mongoose';
+import { addNotificationOutbox } from './notification-outbox.js';
 
 export const TASK_PRIORITIES = ['Critical', 'High', 'Medium', 'Low'];
 export const TASK_STATUSES = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done'];
@@ -117,6 +118,8 @@ const taskSchema = new mongoose.Schema(
       default: 'To Do',
     },
     dueDate: Date,
+    reminderDayFor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    reminderHourFor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     projectEpic: { type: String, trim: true },
     labels: [{ type: String, trim: true }],
     dependenciesBlockers: { type: String, trim: true },
@@ -153,6 +156,8 @@ const taskSchema = new mongoose.Schema(
 );
 
 taskSchema.index({ project: 1, milestone: 1, archivedAt: 1 });
+taskSchema.index({ archivedAt: 1, dueDate: 1 });
+addNotificationOutbox(taskSchema);
 taskSchema.pre(/^find/, function hideArchivedTasks() {
   if (!this.getOptions().withArchived) this.where({ archivedAt: null });
 });
