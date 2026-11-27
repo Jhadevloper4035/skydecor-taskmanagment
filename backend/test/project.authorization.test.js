@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { addCollaboratorTeam, approveMilestone, createDepartment, createProject, createMilestone, declineMilestone, getProject, listCollaboratorTeam, listDelayedMilestones, listProjects, listProjectPeople, submitMilestone, updateProject } from '../src/controllers/project.controller.js';
+import { addCollaboratorTeam, approveMilestone, createDepartment, createProject, createMilestone, declineMilestone, getProject, listCollaboratorTeam, listDelayedMilestones, listDepartments, listProjects, listProjectPeople, submitMilestone, updateProject } from '../src/controllers/project.controller.js';
 import { Department } from '../src/models/department.model.js';
 import { User } from '../src/models/user.model.js';
 import { Project } from '../src/models/project.model.js';
@@ -8,6 +8,7 @@ import { Milestone } from '../src/models/milestone.model.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { Notification } from '../src/models/notification.model.js';
 import { createAttachmentToken } from '../src/services/upload.service.js';
+import { restrictAdminProjectChanges } from '../src/routes/project.routes.js';
 import { restrictAdminTaskChanges } from '../src/routes/task.routes.js';
 import mongoose from 'mongoose';
 
@@ -20,6 +21,26 @@ afterEach(() => { User.findOne = originalFind; User.exists = originalExists; Dep
 function response() {
   return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
 }
+
+test('department listing paginates active departments and rejects invalid pages', async () => {
+  const originalFind = Department.find;
+  const originalCount = Department.countDocuments;
+  let offset;
+  Department.find = (filter) => {
+    assert.deepEqual(filter, { status: 'active' });
+    return { populate() { return this; }, sort() { return this; }, skip(value) { offset = value; return this; }, limit() { return Promise.resolve([]); } };
+  };
+  Department.countDocuments = async () => 41;
+  try {
+    const result = response();
+    await listDepartments({ query: { page: '2' } }, result);
+    assert.equal(offset, 20);
+    assert.deepEqual(result.body.meta, { page: 2, limit: 20, total: 41 });
+    const invalid = response();
+    await listDepartments({ query: { page: '0' } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  } finally { Department.find = originalFind; Department.countDocuments = originalCount; }
+});
 
 test('project collaborators can add only active reporting-team members without changing existing access', async () => {
   const owner = new mongoose.Types.ObjectId();
@@ -120,6 +141,21 @@ test('admin task access is read-only while other roles can make requests', () =>
   for (const [role, method] of [['admin', 'GET'], ['manager', 'POST']]) {
     let nextCalled = false;
     restrictAdminTaskChanges({ user: { role }, method }, response(), () => { nextCalled = true; });
+    assert.equal(nextCalled, true);
+  }
+});
+
+test('admin project access is read-only while retaining department administration', () => {
+  for (const method of ['POST', 'PATCH', 'DELETE']) {
+    const denied = response();
+    let nextCalled = false;
+    restrictAdminProjectChanges({ user: { role: 'admin' }, method }, denied, () => { nextCalled = true; });
+    assert.equal(denied.statusCode, 403);
+    assert.equal(nextCalled, false);
+  }
+  for (const [role, method] of [['admin', 'GET'], ['manager', 'POST']]) {
+    let nextCalled = false;
+    restrictAdminProjectChanges({ user: { role }, method }, response(), () => { nextCalled = true; });
     assert.equal(nextCalled, true);
   }
 });

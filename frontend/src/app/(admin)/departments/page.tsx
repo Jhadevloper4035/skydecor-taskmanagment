@@ -15,6 +15,8 @@ const Departments = () => {
   const token = useAuthStore((state) => state.token)
   const [managers, setManagers] = useState<Person[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -26,14 +28,15 @@ const Departments = () => {
     try {
       const [people, departmentList] = await Promise.all([
         apiFetch<{ data: Person[] }>('/projects/people', { token }),
-        apiFetch<{ data: Department[] }>('/projects/departments', { token }),
+        apiFetch<{ data: Department[]; meta: { total: number } }>(`/projects/departments?page=${page}`, { token }),
       ])
       setManagers(people.data.filter((person) => ['director', 'manager'].includes(person.role)))
       setDepartments(departmentList.data)
+      setTotal(departmentList.meta.total)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to load departments')
     } finally { setLoading(false) }
-  }, [token])
+  }, [token, page])
 
   useEffect(() => { void load() }, [load])
 
@@ -43,12 +46,13 @@ const Departments = () => {
     const data = new FormData(form)
     setSaving(true); setError(''); setMessage('')
     try {
-      const result = await apiFetch<{ data: Department }>('/projects/departments', {
+      await apiFetch<{ data: Department }>('/projects/departments', {
         method: 'POST', token, body: JSON.stringify({ name: data.get('name'), code: data.get('code'), manager: data.get('manager') }),
       })
-      setDepartments((current) => [...current, result.data].sort((a, b) => a.name.localeCompare(b.name)))
       form.reset()
       setMessage('Department created.')
+      if (page === 1) await load()
+      else setPage(1)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to create department')
     } finally { setSaving(false) }
@@ -75,6 +79,7 @@ const Departments = () => {
       <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4">
         <h4 className="card-title border-bottom pb-3 mb-4">Departments</h4>
         {!departments.length ? <p className="text-muted mb-0">No departments yet.</p> : <Table responsive hover className="align-middle mb-0"><thead><tr><th>Name</th><th>Code</th><th>Manager</th></tr></thead><tbody>{departments.map((department) => <tr key={department._id}><td>{department.name}</td><td>{department.code}</td><td>{department.manager?.name || '—'}</td></tr>)}</tbody></Table>}
+        {total > 20 && <div className="d-flex align-items-center gap-2 mt-3"><Button size="sm" variant="outline-secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><span>Page {page} of {Math.ceil(total / 20)}</span><Button size="sm" variant="outline-secondary" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</Button></div>}
       </CardBody></Card>
     </>}
     </Col></Row>

@@ -50,8 +50,12 @@ async function hasEligibleMilestoneApprover(project, submitterId) {
 }
 
 export async function listDepartments(req, res) {
-  const departments = await Department.find({ status: 'active' }).populate('manager', 'name role status').sort({ name: 1 }).limit(200);
-  return res.json({ data: departments });
+  const page = req.query.page === undefined ? null : Number(req.query.page);
+  if (page !== null && (!Number.isSafeInteger(page) || page < 1 || page > 100000)) return res.status(400).json({ error: { message: 'Invalid page' } });
+  let query = Department.find({ status: 'active' }).populate('manager', 'name role status').sort({ name: 1, _id: 1 });
+  query = page === null ? query.limit(200) : query.skip((page - 1) * 20).limit(20);
+  const [departments, total] = await Promise.all([query, page === null ? Promise.resolve(undefined) : Department.countDocuments({ status: 'active' })]);
+  return res.json({ data: departments, ...(page !== null ? { meta: { page, limit: 20, total } } : {}) });
 }
 
 export async function createDepartment(req, res) {

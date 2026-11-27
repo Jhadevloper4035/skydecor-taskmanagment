@@ -48,17 +48,20 @@ export async function listProjectMeetings(req, res) {
 export async function listUpcomingProjectMeetings(req, res) {
   const page = Number(req.query.page ?? 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.status(400).json({ error: { message: 'Invalid page' } });
+  if (req.query.scope !== undefined && req.query.scope !== 'all') return res.status(400).json({ error: { message: 'Invalid meeting scope' } });
+  if (req.query.scope === 'all' && req.user.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  const allMeetings = req.query.scope === 'all';
   const userId = new mongoose.Types.ObjectId(req.user._id);
   const projectAccess = req.user.role === 'admin' ? { 'projectInfo.status': 'active' } : {
     'projectInfo.status': 'active',
     $or: [{ 'projectInfo.owner': userId }, { 'projectInfo.members': userId }, { 'projectInfo.viewers': userId }],
   };
   const [result] = await Meeting.aggregate([
-    { $match: { project: { $ne: null }, status: { $in: ['SCHEDULED', 'RESCHEDULED'] }, startAt: { $gte: new Date() } } },
+    { $match: { project: { $ne: null }, ...(!allMeetings && { status: { $in: ['SCHEDULED', 'RESCHEDULED'] }, startAt: { $gte: new Date() } }) } },
     { $lookup: { from: Project.collection.name, localField: 'project', foreignField: '_id', as: 'projectInfo' } },
     { $unwind: '$projectInfo' },
     { $match: projectAccess },
-    { $sort: { startAt: 1, _id: 1 } },
+    { $sort: { startAt: allMeetings ? -1 : 1, _id: 1 } },
     { $facet: {
       items: [{ $skip: (page - 1) * 20 }, { $limit: 20 }, { $project: { title: 1, startAt: 1, durationMinutes: 1, status: 1, meetingType: 1, 'projectInfo._id': 1, 'projectInfo.name': 1, 'projectInfo.code': 1 } }],
       count: [{ $count: 'total' }],

@@ -58,6 +58,7 @@ const MeetingTimeline = ({ meeting }: { meeting: Meeting }) => {
 const MyMeetings = () => {
   const token = useAuthStore((state) => state.token)
   const currentUser = useAuthStore((state) => state.user)
+  const isAdmin = currentUser?.role === 'admin'
   const { meetingId } = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -115,12 +116,12 @@ const MyMeetings = () => {
     if (!token || meetingId) return
     let active = true
     setProjectLoading(true); setProjectError('')
-    apiFetch<{ data: UpcomingProjectMeeting[]; meta: { total: number } }>(`/projects/meetings/upcoming?page=${projectPage}`, { token })
+    apiFetch<{ data: UpcomingProjectMeeting[]; meta: { total: number } }>(`/projects/meetings/upcoming?page=${projectPage}${isAdmin ? '&scope=all' : ''}`, { token })
       .then((result) => { if (active) { setProjectMeetings(result.data); setProjectTotal(result.meta.total) } })
       .catch((cause) => { if (active) setProjectError(cause instanceof Error ? cause.message : 'Unable to load project meetings') })
       .finally(() => { if (active) setProjectLoading(false) })
     return () => { active = false }
-  }, [meetingId, token, projectPage, projectRefresh])
+  }, [meetingId, token, projectPage, projectRefresh, isAdmin])
 
   const participantOptions: Option[] = useMemo(
     () => participants.map((person) => ({ value: person._id, label: `${person.name} (${person.role})` })),
@@ -288,16 +289,16 @@ const MyMeetings = () => {
       <PageBreadcrumb subName="Work" title={meetingId ? `${workspaceTitle} Details` : workspaceTitle} />
       <PageMetaData title={meetingId ? `${workspaceTitle} Details` : workspaceTitle} />
       {!meetingId && <Row className="g-3 mb-3">
-        <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Upcoming personal and project meetings</div><h3 className="mb-0 mt-1">{upcoming + projectTotal}</h3></CardBody></Card></Col>
+        <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">{isAdmin ? 'Project meetings' : 'Upcoming personal and project meetings'}</div><h3 className="mb-0 mt-1">{isAdmin ? projectTotal : upcoming + projectTotal}</h3></CardBody></Card></Col>
         <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Completed meetings</div><h3 className="mb-0 mt-1">{completed}</h3></CardBody></Card></Col>
         <Col md={4}><Card className="mb-0"><CardBody><div className="text-muted fs-13">Reminder</div><div className="fw-semibold mt-1">In-app alert 1 hour before</div></CardBody></Card></Col>
       </Row>}
 
       {!meetingId && <Card className="border-0 shadow-sm"><CardBody>
-        <h4 className="card-title mb-3">Upcoming project meetings</h4>
-        {projectError ? <Alert variant="danger" role="alert">{projectError}</Alert> : projectLoading ? <p role="status">Loading project meetings…</p> : !projectMeetings.length ? <p className="text-muted mb-0">No upcoming project meetings.</p> : <>
+        <h4 className="card-title mb-3">{isAdmin ? 'All project meetings' : 'Upcoming project meetings'}</h4>
+        {projectError ? <Alert variant="danger" role="alert">{projectError}</Alert> : projectLoading ? <p role="status">Loading project meetings…</p> : !projectMeetings.length ? <p className="text-muted mb-0">{isAdmin ? 'No project meetings.' : 'No upcoming project meetings.'}</p> : <>
           <div className="d-flex flex-column gap-2">{projectMeetings.map((meeting) => <div className="border rounded p-3 d-flex flex-wrap justify-content-between align-items-center gap-2" key={meeting._id}>
-            <div><div className="fw-semibold">{meeting.title}</div><div className="text-muted">{meeting.projectInfo.name} ({meeting.projectInfo.code}) · {new Date(meeting.startAt).toLocaleString()} · {meeting.durationMinutes} min · {meeting.meetingType === 'in-person' ? 'In person' : 'Online'}</div></div>
+            <div><div className="fw-semibold">{meeting.title} <Badge bg="secondary">{meeting.status}</Badge></div><div className="text-muted">{meeting.projectInfo.name} ({meeting.projectInfo.code}) · {new Date(meeting.startAt).toLocaleString(undefined, { timeZone: currentUser?.timezone || 'UTC' })} · {meeting.durationMinutes} min · {meeting.meetingType === 'in-person' ? 'In person' : 'Online'}</div></div>
             <Button size="sm" variant="outline-primary" onClick={() => navigate(`/projects/${meeting.projectInfo._id}?meeting=${meeting._id}`)}>View meeting</Button>
           </div>)}</div>
           <div className="d-flex gap-2 align-items-center mt-3"><Button size="sm" variant="outline-secondary" disabled={projectPage <= 1} onClick={() => setProjectPage(projectPage - 1)}>Previous</Button><span>Page {projectPage} · {projectTotal} meetings</span><Button size="sm" variant="outline-secondary" disabled={projectPage * 20 >= projectTotal} onClick={() => setProjectPage(projectPage + 1)}>Next</Button></div>
@@ -305,7 +306,7 @@ const MyMeetings = () => {
       </CardBody></Card>}
       <Card className="border-0 shadow-sm">
         <CardBody>
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{meetingId ? `${workspaceTitle} Details` : 'Internal and personal meetings'}</h3><div className="text-muted">{meetingId ? 'Review the schedule, attendees, notes, and actions for this meeting.' : 'Your internal and personal meetings.'}</div></div><div className="d-flex gap-2">{meetingId ? <Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button> : <Button variant="outline-primary" onClick={() => navigate('/projects/meetings')}>Schedule a project meeting</Button>}<Button size="sm" variant="outline-secondary" onClick={() => { void load(); setProjectRefresh((current) => current + 1) }} disabled={loading || projectLoading}>Refresh</Button></div></div>
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4"><div><div className="text-primary text-uppercase fw-semibold fs-13 mb-1">Meeting workspace</div><h3 className="mb-1">{meetingId ? `${workspaceTitle} Details` : 'Internal and personal meetings'}</h3><div className="text-muted">{meetingId ? 'Review the schedule, attendees, notes, and actions for this meeting.' : isAdmin ? 'Internal and personal meetings across the organization.' : 'Your internal and personal meetings.'}</div></div><div className="d-flex gap-2">{meetingId ? <Button size="sm" variant="outline-secondary" onClick={() => navigate(meetingsPath)}>Back to {workspaceTitle}</Button> : !isAdmin && <Button variant="outline-primary" onClick={() => navigate('/projects/meetings')}>Schedule a project meeting</Button>}<Button size="sm" variant="outline-secondary" onClick={() => { void load(); setProjectRefresh((current) => current + 1) }} disabled={loading || projectLoading}>Refresh</Button></div></div>
           {error && <Alert variant="danger">{error}</Alert>}
           {!meetingId && <Row className="g-2 bg-light rounded-3 p-3 mb-4">
             <Form.Group as={Col} lg={5}><Form.Label className="fs-13">Find a meeting</Form.Label><Form.Control value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by meeting, contact, organizer, or attendee" /></Form.Group>

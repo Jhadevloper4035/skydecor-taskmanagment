@@ -105,6 +105,24 @@ test('upcoming project meetings use current project access and paginate', async 
   } finally { Meeting.aggregate = original; }
 });
 
+test('only admins can list all project meetings across active projects', async () => {
+  const original = Meeting.aggregate;
+  let pipeline;
+  Meeting.aggregate = async (value) => { pipeline = value; return [{ items: [], count: [{ total: 25 }] }]; };
+  const user = { _id: new mongoose.Types.ObjectId(), role: 'admin' };
+  try {
+    const result = response();
+    await listUpcomingProjectMeetings({ user, query: { page: '2', scope: 'all' } }, result);
+    assert.deepEqual(pipeline[0].$match, { project: { $ne: null } });
+    assert.deepEqual(pipeline[3].$match, { 'projectInfo.status': 'active' });
+    assert.equal(pipeline[5].$facet.items[0].$skip, 20);
+    assert.equal(result.body.meta.total, 25);
+    const denied = response();
+    await listUpcomingProjectMeetings({ user: { ...user, role: 'manager' }, query: { scope: 'all' } }, denied);
+    assert.equal(denied.statusCode, 403);
+  } finally { Meeting.aggregate = original; }
+});
+
 test('project meeting access checks current membership and minutes require completed meetings', async () => {
   const owner = new mongoose.Types.ObjectId();
   const projectId = new mongoose.Types.ObjectId();
