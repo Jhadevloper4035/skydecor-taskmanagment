@@ -84,7 +84,7 @@ export const useAuthStore = create<AuthStore>()(
       },
       refresh: async () => {
         if (refreshPromise) return refreshPromise
-        set({ loading: true }, false, 'auth/refresh:start')
+        if (!get().token) set({ loading: true }, false, 'auth/refresh:start')
         const initialVersion = sharedVersion
         refreshPromise = (async () => {
           try {

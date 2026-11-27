@@ -80,6 +80,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const [searchParams] = useSearchParams()
   const initialProject = searchParams.get('project') || ''
   const token = useAuthStore((state) => state.token)
+  const isAuthenticated = Boolean(token)
   const user = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<UserType[]>([])
   const [participants, setParticipants] = useState<UserType[]>([])
@@ -108,6 +109,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   }
 
   useEffect(() => {
+    const token = useAuthStore.getState().token
     if (!token) return
     setLoading(true)
     Promise.all([
@@ -151,7 +153,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
       .finally(() => setLoading(false))
-  }, [canAssign, canAssignGeneral, initialProject, taskId, token, user?._id, user?.role])
+  }, [canAssign, canAssignGeneral, initialProject, isAuthenticated, taskId, user?._id, user?.role])
 
   const uploadFiles = async (files: UploadFileType[]) => {
     if (!token || !files.length) return

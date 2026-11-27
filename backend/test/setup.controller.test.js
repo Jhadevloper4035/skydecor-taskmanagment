@@ -1,44 +1,39 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { env } from '../src/config/env.js';
-import { createSuperadmin, setupAdmin, setupStatus } from '../src/controllers/setup.controller.js';
+import { setupAdmin, setupStatus } from '../src/controllers/setup.controller.js';
 import { User } from '../src/models/user.model.js';
-import { AuditLog } from '../src/models/audit-log.model.js';
+import { userRouter } from '../src/routes/user.routes.js';
+import { bulkCreateUsers, createUser, updateUser } from '../src/controllers/user.controller.js';
 import { verifyPassword } from '../src/services/password.service.js';
 
 const originalExists = User.exists;
 const originalCreate = User.create;
 const originalCreateIndex = User.collection.createIndex;
-const originalAuditCreate = AuditLog.create;
 
 afterEach(() => {
   User.exists = originalExists;
   User.create = originalCreate;
   User.collection.createIndex = originalCreateIndex;
-  AuditLog.create = originalAuditCreate;
 });
 
-test('superadmin setup enforces uniqueness and hashes the password', async () => {
-  let saved;
-  let indexOptions;
-  User.collection.createIndex = async (keys, options) => { indexOptions = options; };
-  User.create = async (data) => {
-    if (saved) throw Object.assign(new Error('duplicate'), { code: 11000 });
-    saved = { _id: 'user-1', ...data };
-    return saved;
-  };
-  AuditLog.create = async () => ({});
-  const request = { user: { _id: 'admin-1' }, body: { name: 'Monitor', email: 'monitor@example.com', phone: '123456', password: 'secure-password' } };
-  const first = response();
-  const second = response();
-  await createSuperadmin(request, first);
-  await createSuperadmin(request, second);
-  assert.equal(first.statusCode, 201);
-  assert.equal(second.statusCode, 409);
-  assert.deepEqual(indexOptions.partialFilterExpression, { role: 'superadmin' });
-  assert.equal(indexOptions.unique, true);
-  assert.equal(await verifyPassword('secure-password', saved.passwordHash), true);
-  assert.equal(first.body.data.passwordHash, undefined);
+test('admin cannot create or promote a superadmin through user routes', async () => {
+  const handler = userRouter.stack.find((layer) => layer.route?.path === '/superadmin' && layer.route.methods.post).route.stack.at(-1).handle;
+  const dedicated = response();
+  await handler({ user: { role: 'admin' } }, dedicated);
+  assert.equal(dedicated.statusCode, 403);
+
+  const created = response();
+  await createUser({ user: { role: 'admin' }, body: { role: 'superadmin', password: 'secure-password' } }, created);
+  assert.equal(created.statusCode, 400);
+
+  const promoted = response();
+  await updateUser({ user: { role: 'admin' }, params: { id: 'user-1' }, body: { role: 'superadmin' } }, promoted);
+  assert.equal(promoted.statusCode, 400);
+
+  const bulk = response();
+  await bulkCreateUsers({ user: { role: 'admin' }, body: { users: [{ name: 'Monitor', email: 'monitor@example.com', phone: '123456', role: 'superadmin' }] } }, bulk);
+  assert.equal(bulk.body.data[0].status, 'failed');
 });
 
 function response() {

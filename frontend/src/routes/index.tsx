@@ -27,7 +27,6 @@ const Schedule = lazy(() => import('@/app/(admin)/calendar/schedule/page'))
 const Todo = lazy(() => import('@/app/(admin)/apps/todo/page'))
 const NotificationsPage = lazy(() => import('@/app/(admin)/notifications/page'))
 const NotificationMonitor = lazy(() => import('@/app/(admin)/notifications/monitor/page'))
-const SuperadminSetup = lazy(() => import('@/app/(admin)/users/superadmin/page'))
 const MyMeetings = lazy(() => import('@/app/(admin)/meetings/page'))
 const UpcomingProjectMeetings = lazy(() => import('@/app/(admin)/meetings/upcoming'))
 const TeamReports = lazy(() => import('@/app/(admin)/reports/teams/page'))
@@ -172,7 +171,7 @@ const generalRoutes: RoutesProps[] = [
     roles: ['admin'],
   },
   { path: '/users/bulk', name: 'Bulk Users', element: <BulkUsers />, roles: ['admin'] },
-  { path: '/users/superadmin', name: 'Create Superadmin', element: <SuperadminSetup />, roles: ['admin'] },
+  { path: '/users/superadmin', name: 'Users', element: <Navigate to="/users" replace />, roles: ['admin'] },
   {
     name: 'Change Password',
     path: '/pages/change-password',

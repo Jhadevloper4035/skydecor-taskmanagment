@@ -10,6 +10,48 @@ const bundle = await build({
 const source = Buffer.from(bundle.outputFiles[0].text).toString('base64');
 const session = (token) => ({ token, accessToken: token, user: { _id: 'user-1', name: 'User', role: 'sales', status: 'active' } });
 
+test('renewing an existing session does not set the page loading state', async () => {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request(_name, fn) { return fn(); } } } });
+  globalThis.BroadcastChannel = undefined;
+  let finish;
+  globalThis.fetch = () => new Promise((resolve) => { finish = () => resolve({ ok: true, json: async () => ({ data: session('renewed') }) }); });
+  const { useAuthStore } = await import(`data:text/javascript;base64,${source}#background-renewal`);
+  useAuthStore.getState().setSession(session('existing'));
+  const pending = useAuthStore.getState().refresh();
+  assert.equal(useAuthStore.getState().loading, false);
+  assert.equal(useAuthStore.getState().token, 'existing');
+  finish();
+  await pending;
+  assert.equal(useAuthStore.getState().loading, false);
+  assert.equal(useAuthStore.getState().token, 'renewed');
+});
+
+test('session restoration blocks initial rendering and rejects an invalid refresh', async () => {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request(_name, fn) { return fn(); } } } });
+  globalThis.BroadcastChannel = undefined;
+  let finish;
+  globalThis.fetch = () => new Promise((resolve) => { finish = () => resolve({ ok: false, json: async () => ({ error: { message: 'Authentication required' } }) }); });
+  const { useAuthStore } = await import(`data:text/javascript;base64,${source}#initial-restore`);
+  const pending = useAuthStore.getState().refresh();
+  assert.equal(useAuthStore.getState().loading, true);
+  assert.equal(useAuthStore.getState().token, undefined);
+  finish();
+  await assert.rejects(pending, /Authentication required/);
+  assert.equal(useAuthStore.getState().loading, false);
+  assert.equal(useAuthStore.getState().token, undefined);
+});
+
+test('a rejected renewal still clears an existing session', async () => {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request(_name, fn) { return fn(); } } } });
+  globalThis.BroadcastChannel = undefined;
+  globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: { message: 'Authentication required' } }) });
+  const { useAuthStore } = await import(`data:text/javascript;base64,${source}#rejected-renewal`);
+  useAuthStore.getState().setSession(session('existing'));
+  await assert.rejects(useAuthStore.getState().refresh(), /Authentication required/);
+  assert.equal(useAuthStore.getState().token, undefined);
+  assert.equal(useAuthStore.getState().user, undefined);
+});
+
 test('simultaneous tabs serialize refresh and share the resulting access token', async () => {
   let lock = Promise.resolve();
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request(_name, fn) { const result = lock.then(fn, fn); lock = result.catch(() => {}); return result; } } } });

@@ -212,7 +212,6 @@ export const MENU_ITEMS: MenuItemType[] = [
         parentKey: 'user-management',
         roles: ['admin'],
       },
-      { key: 'superadmin-create', label: 'Create Superadmin', url: '/users/superadmin', parentKey: 'user-management', roles: ['admin'] },
     ],
   },
 ]
