@@ -13,12 +13,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 const privilegedRoles = ['admin']
 const nonReportingRoles = [...privilegedRoles, 'director']
 const statuses = ['active', 'inactive', 'invited', 'suspended'] as const
-const accountTypes = [
-  { value: 'director', label: 'Director' },
-  { value: 'manager', label: 'Manager' },
-  { value: 'team-lead', label: 'Team Leader' },
-  { value: 'sales', label: 'Member' },
-]
 const roleLabel = (role: string) => role.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ')
 
 const emptyForm: CreateUserPayload = {
@@ -44,6 +38,8 @@ const CreateUserPage = () => {
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const users = useUserManagementStore((state) => state.users)
+  const roles = useUserManagementStore((state) => state.roles)
+  const fetchRoles = useUserManagementStore((state) => state.fetchRoles)
   const createUserInStore = useUserManagementStore((state) => state.createUser)
   const updateUserInStore = useUserManagementStore((state) => state.updateUser)
   const [originalUser, setOriginalUser] = useState<UserType | null>(null)
@@ -51,6 +47,7 @@ const CreateUserPage = () => {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [rolesLoading, setRolesLoading] = useState(true)
   const [departments, setDepartments] = useState<{ _id: string; name: string; code: string }[]>([])
   const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
   const isSuperadmin = user?.role === 'superadmin'
@@ -60,6 +57,15 @@ const CreateUserPage = () => {
   const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
   const reportingLabel = form.role === 'manager' ? 'Reporting Director' : form.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'
   const canSelectReportingUser = canManageUsers && Boolean(form.role) && !nonReportingRoles.includes(form.role)
+
+  useEffect(() => {
+    if (!canManageUsers) return
+    let active = true
+    setRolesLoading(true)
+    fetchRoles().catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load account types') })
+      .finally(() => { if (active) setRolesLoading(false) })
+    return () => { active = false }
+  }, [canManageUsers, fetchRoles])
 
   useEffect(() => {
     if (canManageUsers) fetchUsers().catch((e) => setError(e instanceof Error ? e.message : 'Unable to load users'))
@@ -143,14 +149,12 @@ const CreateUserPage = () => {
               <Col md={canSelectReportingUser ? 6 : 12}>
                 <Form.Group controlId="create-user-role">
                   <Form.Label>Account type</Form.Label>
-                  <Form.Select required value={form.role} disabled={originalUser?.role === 'admin'} onChange={(event) => {
+                  <Form.Select required value={form.role} disabled={rolesLoading || originalUser?.role === 'admin'} onChange={(event) => {
                     setForm({ ...form, role: event.target.value as UserType['role'], manager: '', department: ['admin', 'director'].includes(event.target.value) ? '' : form.department, additionalDirectors: [], reportingTo: [] })
                   }}>
                     <option value="">Select user type</option>
-                    {isSuperadmin && <option value="admin">Admin</option>}
-                    {originalUser?.role === 'admin' && <option value="admin">Admin</option>}
-                    {originalUser && originalUser.role !== 'admin' && !accountTypes.some((role) => role.value === originalUser.role) && <option value={originalUser.role}>{roleLabel(originalUser.role)} (existing)</option>}
-                    {accountTypes.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
+                    {originalUser && !roles.some((role) => role.name === originalUser.role) && <option value={originalUser.role}>{roleLabel(originalUser.role)} (existing)</option>}
+                    {roles.filter((role) => role.name !== 'superadmin' && (role.name !== 'admin' || isSuperadmin || originalUser?.role === 'admin')).map((role) => <option key={role._id} value={role.name}>{role.label}</option>)}
                   </Form.Select>
                 </Form.Group>
               </Col>
@@ -230,7 +234,7 @@ const CreateUserPage = () => {
             </Row>
 
             <div className="d-flex justify-content-end mt-4">
-              <Button type="submit" disabled={loading || saving || Boolean(userId && !originalUser)}>
+              <Button type="submit" disabled={loading || saving || rolesLoading || Boolean(userId && !originalUser)}>
                 <IconifyIcon icon="bx:user-plus" className="me-1" />
                 {saving ? 'Saving...' : pageTitle}
               </Button>

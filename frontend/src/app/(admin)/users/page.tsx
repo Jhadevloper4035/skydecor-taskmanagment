@@ -522,7 +522,7 @@ const UsersPage = () => {
                 onChange={(event) => setEditForm({ ...editForm, role: event.target.value as UserType['role'], manager: '', additionalDirectors: [], reportingTo: [] })}>
                 {(editingUser ? editableRoles(editingUser) : ['sales']).map((role) => (
                   <option key={role} value={role}>
-                    {role}
+                    {roles.find((item) => item.name === role)?.label || role}
                   </option>
                 ))}
               </Form.Select>

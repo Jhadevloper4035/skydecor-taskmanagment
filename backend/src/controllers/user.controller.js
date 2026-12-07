@@ -12,7 +12,6 @@ import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
 import { revokeAllSessions } from '../services/auth-session.service.js';
 
 const PRIVILEGED_ROLES = ['admin'];
-const CREATABLE_ROLES = ['admin', 'director', 'manager', 'team-lead', 'sales'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
 const USER_UPDATE_FIELDS = ['name', 'email', 'phone', 'designation', 'role', 'status', 'manager', 'additionalDirectors', 'reportingTo', 'timezone', 'department'];
 const MAX_MANAGER_TEAM_SIZE = 20;
@@ -151,7 +150,7 @@ export async function createUser(req, res) {
   if (req.user && requestedRole === 'admin' && req.user.role !== 'superadmin') {
     return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
   }
-  if (req.user && !CREATABLE_ROLES.includes(requestedRole)) return res.status(400).json({ error: { message: 'Select a valid account type' } });
+  if (req.user && (typeof requestedRole !== 'string' || !/^[a-z][a-z0-9-]{1,39}$/.test(requestedRole) || !(await Role.exists({ name: requestedRole })))) return res.status(400).json({ error: { message: 'Select a valid account type' } });
 
   if (!String(req.body.phone || '').trim()) {
     return res.status(400).json({ error: { message: 'Mobile number is required' } });
@@ -410,6 +409,7 @@ export async function updateUser(req, res) {
   if (update.role === 'admin' && currentUser.role !== 'admin') {
     return res.status(400).json({ error: { message: 'Only one admin is allowed' } });
   }
+  if (roleChanged && (typeof update.role !== 'string' || !/^[a-z][a-z0-9-]{1,39}$/.test(update.role) || !(await Role.exists({ name: update.role })))) return res.status(400).json({ error: { message: 'Select a valid account type' } });
   if (currentUser.role === 'admin' && update.status && update.status !== 'active') {
     return res.status(400).json({ error: { message: 'The admin account must remain active' } });
   }

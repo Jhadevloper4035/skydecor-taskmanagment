@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { createUser, getUser, listHierarchyUsers, listUsers, updateUser } from '../src/controllers/user.controller.js';
 import { User } from '../src/models/user.model.js';
+import { Role } from '../src/models/role.model.js';
 import { Department } from '../src/models/department.model.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import mongoose from 'mongoose';
@@ -14,6 +15,7 @@ before(() => { env.email.enabled = false; });
 after(() => { env.email.enabled = originalEmailEnabled; });
 
 const originalExists = User.exists;
+const originalRoleExists = Role.exists;
 const originalFind = User.find;
 const originalFindById = User.findById;
 const originalFindByIdAndUpdate = User.findByIdAndUpdate;
@@ -24,7 +26,7 @@ const originalDepartmentExists = Department.exists;
 const originalAuditCreate = AuditLog.create;
 const originalCreateIndex = User.collection.createIndex;
 const originalTransaction = mongoose.connection.transaction;
-beforeEach(() => { mongoose.connection.transaction = async (fn) => fn({}); });
+beforeEach(() => { mongoose.connection.transaction = async (fn) => fn({}); Role.exists = async ({ name }) => ['admin', 'director', 'manager', 'team-lead', 'sales'].includes(name); });
 
 function res() {
   return {
@@ -55,6 +57,7 @@ function directReportQuery(userId) {
 
 afterEach(() => {
   User.exists = originalExists;
+  Role.exists = originalRoleExists;
   User.find = originalFind;
   User.findById = originalFindById;
   User.findByIdAndUpdate = originalFindByIdAndUpdate;
@@ -100,6 +103,42 @@ test('superadmin can update user details and department like admin', async () =>
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.data.name, 'Updated');
   assert.equal(response.body.data.department, department);
+});
+
+test('user creation accepts database account types and rejects unknown or invalid values', async () => {
+  Role.exists = async ({ name }) => name === 'dispatch';
+  User.create = async (data) => ({ _id: new mongoose.Types.ObjectId(), ...data });
+  const request = { user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, body: { name: 'Person', email: 'person@example.com', phone: '123456', role: 'dispatch', status: 'active' } };
+  const created = res();
+  await createUser(request, created);
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.body.data.role, 'dispatch');
+  for (const role of ['unknown', { $ne: 'admin' }]) {
+    const invalid = res();
+    await createUser({ ...request, body: { ...request.body, role } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
+});
+
+test('user updates accept only existing account types while preserving existing legacy roles', async () => {
+  const userId = new mongoose.Types.ObjectId();
+  User.findById = async () => ({ _id: userId, role: 'legacy', email: 'person@example.com', phone: '123456', status: 'active' });
+  User.findByIdAndUpdate = async (_id, update) => ({ _id: userId, ...update });
+  AuditLog.create = async (entries) => entries;
+  Role.exists = async ({ name }) => name === 'dispatch';
+  const request = { user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, params: { id: String(userId) } };
+  const updated = res();
+  await updateUser({ ...request, body: { role: 'dispatch' } }, updated);
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.body.data.role, 'dispatch');
+  for (const role of ['unknown', { $ne: 'admin' }]) {
+    const invalid = res();
+    await updateUser({ ...request, body: { role } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
+  const unchanged = res();
+  await updateUser({ ...request, body: { name: 'Updated', role: 'legacy' } }, unchanged);
+  assert.equal(unchanged.statusCode, 200);
 });
 
 test('superadmin can create an admin only if one does not already exist', async () => {
