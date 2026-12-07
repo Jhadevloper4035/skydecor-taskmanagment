@@ -125,15 +125,17 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
         return false;
       }
     }
-    if (claimed.metadata?.projectId && (String(claimed.metadata?.type || '').startsWith('project.') || claimed.metadata.type === 'meeting.reminder')) {
+    if (claimed.metadata?.projectId && (String(claimed.metadata?.type || '').startsWith('project.') || ['meeting.reminder', 'meeting.manual-reminder'].includes(claimed.metadata.type))) {
       const project = await Project.exists({ _id: claimed.metadata.projectId, status: 'active', $or: [{ owner: user._id }, { members: user._id }, { viewers: user._id }] });
       if (!project) {
         await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
         return false;
       }
     }
-    if (claimed.metadata?.type === 'meeting.reminder' && claimed.metadata.expectedStartAt) {
-      const active = await Meeting.exists(currentReminderFilter(claimed.metadata.meetingId, claimed.metadata));
+    if (['meeting.reminder', 'meeting.manual-reminder'].includes(claimed.metadata?.type) && claimed.metadata.expectedStartAt) {
+      const filter = currentReminderFilter(claimed.metadata.meetingId, claimed.metadata);
+      if (claimed.metadata.type === 'meeting.manual-reminder') filter.$or = [{ organizer: user._id }, { attendees: user._id }];
+      const active = await Meeting.exists(filter);
       if (!active) {
         await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
         return false;

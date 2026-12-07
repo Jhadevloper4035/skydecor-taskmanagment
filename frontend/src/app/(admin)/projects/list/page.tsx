@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row, Table } from 'react-bootstrap'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import { apiFetch } from '@/helpers/api'
@@ -11,6 +11,8 @@ type Project = { _id: string; name: string; code: string; department?: Departmen
 
 export default function ProjectList() {
   const token = useAuthStore((state) => state.token)
+  const isMonitor = useLocation().pathname === '/projects/monitor'
+  const title = isMonitor ? 'Project Monitor' : 'Projects'
   const [projects, setProjects] = useState<Project[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
   const [search, setSearch] = useState('')
@@ -40,14 +42,14 @@ export default function ProjectList() {
   }, [token, page, search, department, owner])
 
   return <>
-    <PageMetaData title="Projects" /><PageBreadcrumb subName="Project Management" title="Projects" />
+    <PageMetaData title={title} /><PageBreadcrumb subName="Project Management" title={title} />
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
     <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4">
-      <div className="border-bottom pb-3 mb-4"><h4 className="card-title mb-1">Projects</h4></div>
+      <div className="border-bottom pb-3 mb-4"><h4 className="card-title mb-1">{title}</h4>{isMonitor && <p className="text-muted mb-0">Active projects across the organization.</p>}</div>
       <Row className="g-3 mb-4">
-        <Form.Group as={Col} md={5} controlId="project-search"><Form.Label>Search</Form.Label><Form.Control value={search} maxLength={100} placeholder="Project name or code" onChange={(event) => { setSearch(event.target.value); setPage(1) }} /></Form.Group>
-        <Form.Group as={Col} md={4} controlId="project-department-filter"><Form.Label>Department</Form.Label><Form.Select value={department} onChange={(event) => { setDepartment(event.target.value); setPage(1) }}><option value="">All departments</option>{departments.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}</Form.Select></Form.Group>
-        <Form.Group as={Col} md={3} controlId="project-owner-filter"><Form.Label>Owner</Form.Label><Form.Select value={owner} onChange={(event) => { setOwner(event.target.value); setPage(1) }}><option value="">All owners</option><option value="me">Owned by me</option></Form.Select></Form.Group>
+        <Form.Group as={Col} md={isMonitor ? 6 : 5} controlId="project-search"><Form.Label>Search</Form.Label><Form.Control value={search} maxLength={100} placeholder="Project name or code" onChange={(event) => { setSearch(event.target.value); setPage(1) }} /></Form.Group>
+        <Form.Group as={Col} md={isMonitor ? 6 : 4} controlId="project-department-filter"><Form.Label>Department</Form.Label><Form.Select value={department} onChange={(event) => { setDepartment(event.target.value); setPage(1) }}><option value="">All departments</option>{departments.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}</Form.Select></Form.Group>
+        {!isMonitor && <Form.Group as={Col} md={3} controlId="project-owner-filter"><Form.Label>Owner</Form.Label><Form.Select value={owner} onChange={(event) => { setOwner(event.target.value); setPage(1) }}><option value="">All owners</option><option value="me">Owned by me</option></Form.Select></Form.Group>}
       </Row>
       {loading ? <p role="status">Loading projects…</p> : !error && (projects.length ? <>
         <Table responsive hover className="align-middle mb-0">

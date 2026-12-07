@@ -186,7 +186,7 @@ export default function ProjectTracking() {
   }
   return <>
     <PageMetaData title={project?.name || 'Project Details'} /><PageBreadcrumb subName="Project Management" title="Project Details" />
-    <Link to="/projects" className="btn btn-outline-secondary btn-sm mb-3">Back to projects</Link>
+    <Link to={['admin', 'superadmin'].includes(user?.role || '') ? '/projects/monitor' : '/projects'} className="btn btn-outline-secondary btn-sm mb-3">Back to projects</Link>
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
     {message && <Alert variant="success" role="status">{message}</Alert>}
     {loading ? <p role="status">Loading project…</p> : !project ? null : <>

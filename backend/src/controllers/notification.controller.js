@@ -69,7 +69,7 @@ export async function listUnreadNotifications(req, res) {
 }
 
 export async function listReminderNotifications(req, res) {
-  const reminders = await Notification.find({ user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES }, 'metadata.type': { $in: ['task.deadline-reminder', 'meeting.reminder'] } })
+  const reminders = await Notification.find({ user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES }, 'metadata.type': { $in: ['task.deadline-reminder', 'meeting.reminder', 'meeting.manual-reminder'] } })
     .select('title body metadata createdAt').sort({ createdAt: -1, _id: -1 }).limit(10).lean();
   return res.json({ data: reminders });
 }

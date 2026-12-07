@@ -8,7 +8,7 @@ export function currentReminderFilter(meetingId, metadata, now = new Date()) {
   return {
     _id: meetingId,
     status: { $in: ACTIVE_STATUSES },
-    startAt: { $eq: metadata.expectedStartAt, $gte: now, $lte: new Date(now.getTime() + 60 * 60 * 1000) },
+    startAt: { $eq: metadata.expectedStartAt, $gte: now, ...(metadata.type !== 'meeting.manual-reminder' && { $lte: new Date(now.getTime() + 60 * 60 * 1000) }) },
     reminderVersion: metadata.reminderVersion || null,
   };
 }

@@ -23,7 +23,7 @@ test('dashboard reminders are scoped to the signed-in user', async () => {
   await listReminderNotifications({ user: { _id: id } }, result);
   assert.equal(filter.user, id);
   assert.equal(filter.channel, 'in-app');
-  assert.deepEqual(filter['metadata.type'].$in, ['task.deadline-reminder', 'meeting.reminder']);
+  assert.deepEqual(filter['metadata.type'].$in, ['task.deadline-reminder', 'meeting.reminder', 'meeting.manual-reminder']);
   assert.deepEqual(result.body.data, []);
 });
 

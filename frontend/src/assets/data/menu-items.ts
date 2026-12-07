@@ -67,10 +67,18 @@ export const MENU_ITEMS: MenuItemType[] = [
     url: '/apps/todo',
   },
   {
+    key: 'meeting-monitor',
+    icon: 'iconamoon:calendar-1-thin',
+    label: 'Meeting Monitor',
+    url: '/meetings/monitor',
+    roles: ['admin'],
+  },
+  {
     key: 'my-meetings',
     icon: 'iconamoon:calendar-1-thin',
     label: 'My Meetings',
     url: '/meetings',
+    excludeRoles: ['admin'],
   },
   {
     key: 'project-management',
@@ -79,8 +87,8 @@ export const MENU_ITEMS: MenuItemType[] = [
     children: [
       { key: 'create-project', label: 'Create Project', url: '/projects/create', parentKey: 'project-management', excludeRoles: ['admin'] },
       { key: 'create-milestone', label: 'Add Milestone', url: '/projects/milestones/create', parentKey: 'project-management', excludeRoles: ['admin'] },
-      { key: 'project-tracking', label: 'Track Projects', url: '/projects', parentKey: 'project-management' },
-      { key: 'project-meetings', label: 'Project Meetings', url: '/projects/meetings', parentKey: 'project-management' },
+      { key: 'project-tracking', label: 'Track Projects', url: '/projects', parentKey: 'project-management', excludeRoles: ['admin'] },
+      { key: 'project-meetings', label: 'Project Meetings', url: '/projects/meetings', parentKey: 'project-management', excludeRoles: ['admin'] },
     ],
   },
   {
@@ -136,6 +144,14 @@ export const MENU_ITEMS: MenuItemType[] = [
       },
     ],
   },
+  {
+    key: 'project-monitor',
+    icon: 'bx:folder-open',
+    label: 'Project Monitor',
+    url: '/projects/monitor',
+    roles: ['admin'],
+  },
+
   {
     key: 'task-monitor',
     icon: 'iconamoon:eye-duotone',

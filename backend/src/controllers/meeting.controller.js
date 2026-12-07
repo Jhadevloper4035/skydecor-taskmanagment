@@ -1,5 +1,7 @@
-import { Meeting, MEETING_TYPES } from '../models/meeting.model.js';
+import mongoose from 'mongoose';
+import { Meeting, MEETING_STATUSES, MEETING_TYPES } from '../models/meeting.model.js';
 import { User } from '../models/user.model.js';
+import { Project } from '../models/project.model.js';
 import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 import { randomUUID } from 'node:crypto';
@@ -121,6 +123,71 @@ function activeRecipients(meeting, actorId) {
 
 export async function listMeetingParticipants(req, res) {
   return res.json({ data: await meetingParticipantsFor(req.user) });
+}
+
+export async function monitorMeetings(req, res) {
+  if (!ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  const page = Number(req.query.page ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.status(400).json({ error: { message: 'Invalid page' } });
+  const { scope = 'all', status = '', type = '', kind = '', search = '', participant = '', project = '' } = req.query;
+  if (!['all', 'upcoming', 'past'].includes(scope) || (status && !MEETING_STATUSES.includes(status)) || (type && !MEETING_TYPES.includes(type)) || (kind && !['project', 'personal'].includes(kind))) {
+    return res.status(400).json({ error: { message: 'Invalid meeting filter' } });
+  }
+  if ([search, participant, project].some((value) => typeof value !== 'string' || value.length > 100)) return res.status(400).json({ error: { message: 'Invalid search' } });
+  const literal = (value) => value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const now = new Date();
+  const conditions = [];
+  if (scope === 'upcoming') conditions.push({ startAt: { $gte: now }, status: { $in: ACTIVE_STATUSES } });
+  if (scope === 'past') conditions.push({ startAt: { $lt: now } });
+  if (status) conditions.push({ status });
+  if (type) conditions.push({ meetingType: type });
+  if (kind === 'project') conditions.push({ project: { $ne: null } });
+  if (kind === 'personal') conditions.push({ project: null });
+  if (search.trim()) conditions.push({ title: { $regex: literal(search), $options: 'i' } });
+  const pipeline = [
+    { $match: conditions.length ? { $and: conditions } : {} },
+    { $lookup: { from: User.collection.name, localField: 'organizer', foreignField: '_id', as: 'organizer' } },
+    { $lookup: { from: User.collection.name, localField: 'attendees', foreignField: '_id', as: 'attendees' } },
+    { $lookup: { from: Project.collection.name, localField: 'project', foreignField: '_id', as: 'project' } },
+  ];
+  if (participant.trim()) pipeline.push({ $match: { $or: [ { 'organizer.name': { $regex: literal(participant), $options: 'i' } }, { 'attendees.name': { $regex: literal(participant), $options: 'i' } } ] } });
+  if (project.trim()) pipeline.push({ $match: { $or: [ { 'project.name': { $regex: literal(project), $options: 'i' } }, { 'project.code': { $regex: literal(project), $options: 'i' } } ] } });
+  pipeline.push(
+    { $sort: { startAt: -1, _id: -1 } },
+    { $facet: {
+      items: [
+        { $skip: (page - 1) * 20 }, { $limit: 20 },
+        { $project: { title: 1, startAt: 1, durationMinutes: 1, status: 1, meetingType: 1, 'organizer._id': 1, 'organizer.name': 1, 'organizer.role': 1, 'attendees._id': 1, 'attendees.name': 1, 'attendees.role': 1, 'project._id': 1, 'project.name': 1, 'project.code': 1 } },
+        { $set: { organizer: { $arrayElemAt: ['$organizer', 0] }, project: { $arrayElemAt: ['$project', 0] } } },
+      ],
+      count: [{ $count: 'total' }],
+    } },
+  );
+  const [result] = await Meeting.aggregate(pipeline);
+  return res.json({ data: result.items, meta: { page, limit: 20, total: result.count[0]?.total || 0 } });
+}
+
+export async function sendMeetingReminder(req, res) {
+  if (!ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid meeting ID' } });
+  const now = new Date();
+  const meeting = await Meeting.findOne({ _id: req.params.id, status: { $in: ACTIVE_STATUSES }, startAt: { $gt: now } }).select('title project organizer attendees startAt reminderVersion').lean();
+  if (!meeting) return res.status(409).json({ error: { message: 'Reminders are available for upcoming scheduled meetings only' } });
+  const recipients = [...new Set([meeting.organizer, ...(meeting.attendees || [])].filter(Boolean).map(String))];
+  const result = await Meeting.updateOne(
+    { _id: meeting._id, status: { $in: ACTIVE_STATUSES }, startAt: { $eq: meeting.startAt, $gt: now }, reminderVersion: meeting.reminderVersion || null },
+    { $push: {
+      history: { action: 'Reminder requested', actor: req.user._id },
+      notificationOutbox: {
+        recipients,
+        title: 'Meeting reminder',
+        body: `${meeting.title} starts at ${meeting.startAt.toISOString()}`,
+        metadata: { type: 'meeting.manual-reminder', meetingId: meeting._id, ...(meeting.project && { projectId: meeting.project }), expectedStartAt: meeting.startAt, reminderVersion: meeting.reminderVersion || null, fromName: req.user.name || 'Administrator', fromRole: req.user.role },
+      },
+    } },
+  );
+  if (!result.matchedCount) return res.status(409).json({ error: { message: 'The meeting changed; refresh and try again' } });
+  return res.status(202).json({ data: { message: 'Reminder queued for meeting participants' } });
 }
 
 export async function listMeetings(req, res) {

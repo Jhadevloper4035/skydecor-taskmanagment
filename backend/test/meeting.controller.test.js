@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
-import { listMeetings, rescheduleMeeting } from '../src/controllers/meeting.controller.js';
+import { listMeetings, monitorMeetings, rescheduleMeeting, sendMeetingReminder } from '../src/controllers/meeting.controller.js';
 import { Meeting } from '../src/models/meeting.model.js';
 import { User } from '../src/models/user.model.js';
 import { meetingRouter } from '../src/routes/meeting.routes.js';
@@ -92,4 +92,65 @@ test('a manager sees meetings across their direct team', async () => {
     User.find = originalUserFind;
     Meeting.find = originalMeetingFind;
   }
+});
+
+
+test('meeting monitor filters across all pages and remains restricted to administrators', async () => {
+  const originalAggregate = Meeting.aggregate;
+  let pipeline;
+  Meeting.aggregate = async (value) => { pipeline = value; return [{ items: [], count: [{ total: 21 }] }]; };
+  try {
+    const denied = response();
+    await monitorMeetings({ user: { role: 'manager' }, query: {} }, denied);
+    assert.equal(denied.statusCode, 403);
+    for (const role of ['admin', 'superadmin']) {
+      const result = response();
+      await monitorMeetings({ user: { role }, query: { page: '2', status: 'COMPLETED', type: 'online', participant: 'A.*', project: 'PR-1' } }, result);
+      assert.equal(result.statusCode, 200);
+      assert.deepEqual(pipeline[0].$match.$and, [{ status: 'COMPLETED' }, { meetingType: 'online' }]);
+      const participantMatch = pipeline.find((stage) => stage.$match?.$or?.some((entry) => entry['attendees.name']));
+      assert.equal(participantMatch.$match.$or[1]['attendees.name'].$regex, 'A\\.\\*');
+      assert.ok(pipeline.some((stage) => stage.$match?.$or?.some((entry) => entry['project.code'])));
+      assert.equal(pipeline.at(-1).$facet.items[0].$skip, 20);
+      assert.equal(result.body.meta.total, 21);
+    }
+    const invalid = response();
+    await monitorMeetings({ user: { role: 'admin' }, query: { status: { $ne: 'CANCELLED' } } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  } finally { Meeting.aggregate = originalAggregate; }
+});
+
+test('manual reminders queue only participants of the unchanged upcoming meeting', async () => {
+  const originalFind = Meeting.findOne;
+  const originalUpdate = Meeting.updateOne;
+  const meetingId = new mongoose.Types.ObjectId();
+  const organizer = new mongoose.Types.ObjectId();
+  const attendee = new mongoose.Types.ObjectId();
+  const startAt = new Date(Date.now() + 86400000);
+  const meeting = { _id: meetingId, title: 'Planning', organizer, attendees: [attendee, organizer], startAt, reminderVersion: 'v1' };
+  let update;
+  Meeting.findOne = () => ({ select() { return this; }, lean: async () => meeting });
+  Meeting.updateOne = async (filter, value) => { update = { filter, value }; return { matchedCount: 1 }; };
+  try {
+    const denied = response();
+    await sendMeetingReminder({ user: { role: 'manager' }, params: { id: String(meetingId) } }, denied);
+    assert.equal(denied.statusCode, 403);
+    for (const role of ['admin', 'superadmin']) {
+      const result = response();
+      await sendMeetingReminder({ user: { _id: organizer, role }, params: { id: String(meetingId) } }, result);
+      assert.equal(result.statusCode, 202);
+      assert.deepEqual(update.value.$push.notificationOutbox.recipients, [String(organizer), String(attendee)]);
+      assert.equal(update.filter.reminderVersion, 'v1');
+      assert.equal(update.filter.startAt.$eq, startAt);
+      assert.equal(update.value.$push.notificationOutbox.metadata.type, 'meeting.manual-reminder');
+    }
+    Meeting.updateOne = async () => ({ matchedCount: 0 });
+    const changed = response();
+    await sendMeetingReminder({ user: { _id: organizer, role: 'admin' }, params: { id: String(meetingId) } }, changed);
+    assert.equal(changed.statusCode, 409);
+    Meeting.findOne = () => ({ select() { return this; }, lean: async () => null });
+    const past = response();
+    await sendMeetingReminder({ user: { _id: organizer, role: 'admin' }, params: { id: String(meetingId) } }, past);
+    assert.equal(past.statusCode, 409);
+  } finally { Meeting.findOne = originalFind; Meeting.updateOne = originalUpdate; }
 });

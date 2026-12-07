@@ -231,3 +231,35 @@ test('task reminders discard stale assignments and keep stable keys for retry', 
     Task.updateOne = update;
   }
 });
+
+test('manual meeting reminders omit removed participants and discard changed schedules', async () => {
+  const models = [Milestone, Task, Meeting];
+  const finds = models.map((model) => model.find);
+  const meetingFindOne = Meeting.findOne;
+  const meetingExists = Meeting.exists;
+  const projectFindOne = Project.findOne;
+  const meetingUpdate = Meeting.updateOne;
+  const recipients = [];
+  let current = true;
+  const event = { _id: 'manual-event', recipients: ['owner', 'removed', 'former-member'], title: 'Reminder', metadata: { type: 'meeting.manual-reminder', projectId: 'project', expectedStartAt: new Date(Date.now() + 86400000), reminderVersion: 'v1' } };
+  try {
+    for (const model of models) model.find = () => ({ setOptions() { return this; }, select() { return this; }, limit() { return this; }, lean: async () => model === Meeting ? [{ _id: 'meeting', notificationOutbox: [event] }] : [] });
+    Meeting.findOne = () => ({ select() { return this; }, lean: async () => current ? { organizer: 'owner', attendees: ['former-member'] } : null });
+    Meeting.exists = async () => current;
+    Project.findOne = () => ({ select() { return this; }, lean: async () => ({ owner: 'owner', members: [], viewers: [] }) });
+    Meeting.updateOne = async () => ({});
+    Notification.updateOne = async (filter) => { recipients.push(filter.user); };
+    User.find = () => ({ select: async () => [] });
+    await processOtherNotifications();
+    assert.deepEqual(recipients, ['owner']);
+    current = false;
+    await processOtherNotifications();
+    assert.deepEqual(recipients, ['owner']);
+  } finally {
+    models.forEach((model, index) => { model.find = finds[index]; });
+    Meeting.findOne = meetingFindOne;
+    Meeting.exists = meetingExists;
+    Project.findOne = projectFindOne;
+    Meeting.updateOne = meetingUpdate;
+  }
+});

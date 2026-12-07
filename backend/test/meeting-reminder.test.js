@@ -41,3 +41,15 @@ test('project reminders use current membership rather than original attendees', 
     assert.deepEqual(recipients, ['owner', 'new-member']);
   } finally { Meeting.find = originalFind; Meeting.updateOne = originalUpdate; Project.findOne = originalProject; }
 });
+
+
+test('manual reminders remain valid before the one-hour automatic window', () => {
+  const now = new Date('2026-01-01T10:00:00Z');
+  const startAt = new Date('2026-01-02T10:00:00Z');
+  const filter = currentReminderFilter('meeting', { type: 'meeting.manual-reminder', expectedStartAt: startAt, reminderVersion: 'v1' }, now);
+  assert.equal(filter.startAt.$eq, startAt);
+  assert.equal(filter.startAt.$gte, now);
+  assert.equal(filter.startAt.$lte, undefined);
+  assert.equal(filter.reminderVersion, 'v1');
+  assert.deepEqual(filter.status.$in, ['SCHEDULED', 'RESCHEDULED']);
+});

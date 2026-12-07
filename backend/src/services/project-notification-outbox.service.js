@@ -49,12 +49,17 @@ export async function processOtherNotifications() {
                 continue;
               }
             }
+            if (model === Meeting && event.metadata?.type === 'meeting.manual-reminder') {
+              const meeting = await Meeting.findOne(currentReminderFilter(document._id, event.metadata)).select('organizer attendees').lean();
+              const participants = new Set(meeting ? [meeting.organizer, ...(meeting.attendees || [])].filter(Boolean).map(String) : []);
+              recipients = recipients.filter((recipient) => participants.has(String(recipient)));
+            }
             if (model === Meeting && event.metadata?.projectId) {
               const project = await Project.findOne({ _id: event.metadata.projectId, status: 'active' }).select('owner members viewers').lean();
               const allowed = new Set(project ? [project.owner, ...project.members, ...project.viewers].map(String) : []);
               recipients = recipients.filter((recipient) => allowed.has(String(recipient)));
             }
-            if (model === Meeting && event.metadata?.type === 'meeting.reminder') {
+            if (model === Meeting && ['meeting.reminder', 'meeting.manual-reminder'].includes(event.metadata?.type)) {
               const active = await Meeting.exists(currentReminderFilter(document._id, event.metadata));
               if (!active) {
                 await model.updateOne({ _id: document._id }, { $pull: { notificationOutbox: { _id: event._id } } }, { timestamps: false });

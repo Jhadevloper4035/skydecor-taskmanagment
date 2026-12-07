@@ -27,6 +27,7 @@ const Schedule = lazy(() => import('@/app/(admin)/calendar/schedule/page'))
 const Todo = lazy(() => import('@/app/(admin)/apps/todo/page'))
 const NotificationsPage = lazy(() => import('@/app/(admin)/notifications/page'))
 const NotificationMonitor = lazy(() => import('@/app/(admin)/notifications/monitor/page'))
+const MeetingMonitor = lazy(() => import('@/app/(admin)/meetings/monitor/page'))
 const MyMeetings = lazy(() => import('@/app/(admin)/meetings/page'))
 const UpcomingProjectMeetings = lazy(() => import('@/app/(admin)/meetings/upcoming'))
 const TeamReports = lazy(() => import('@/app/(admin)/reports/teams/page'))
@@ -215,6 +216,12 @@ const generalRoutes: RoutesProps[] = [
     element: <ProjectList />,
   },
   {
+    path: '/projects/monitor',
+    name: 'Project Monitor',
+    element: <ProjectList />,
+    roles: ['admin'],
+  },
+  {
     path: '/projects/meetings',
     name: 'Project Meetings',
     element: <ProjectMeetingsPage />,
@@ -346,6 +353,7 @@ const appsRoutes: RoutesProps[] = [
     path: '/notifications',
     element: <NotificationsPage />,
   },
+  { name: 'Meeting Monitor', path: '/meetings/monitor', element: <MeetingMonitor />, roles: ['admin'] },
   { name: 'Notification Monitor', path: '/notifications/monitor', element: <NotificationMonitor />, roles: ['superadmin'] },
   {
     name: 'My Meetings',
