@@ -76,6 +76,7 @@ const emptyForm = {
 }
 const todoStatuses = ['Pending', 'In-Progress', 'Completed']
 const taskStatuses = ['Backlog', 'To Do', 'In Progress', 'Review', 'Testing', 'Blocked', 'Done']
+const TASK_PAGE_SIZE = 20
 const editableTaskStatuses = taskStatuses.filter((status) => status !== 'Done')
 const statusVariant = (status: TodoStatus | TaskStatus) => (status === 'Completed' || status === 'Done' ? 'success' : status === 'Blocked' ? 'danger' : status === 'In-Progress' || status === 'In Progress' || status === 'Review' || status === 'Testing' ? 'warning' : 'primary')
 const priorityColor = (priority: TodoPriority) => (priority === 'Critical' || priority === 'High' ? 'danger' : priority === 'Medium' ? 'warning' : 'success')
@@ -142,12 +143,13 @@ const TODO = () => {
   const isAssignedToMePage = pathname.includes('/tasks/assigned-to-me')
   const isCreatePage = pathname.includes('/tasks/create')
   const itemName = isTodoPage ? 'Todo' : 'Task'
-  const pageTitle = isTodoPage ? 'My Todos' : isCreatePage ? 'Create Task' : isApprovalRequiredPage ? 'Approval Required' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : isCreatedByMePage ? 'Tasks Created by Me' : isAssignedToMePage ? 'Tasks Assigned to Me' : isAdminPanel ? 'Admin Task Panel' : isDirectorPanel ? 'Director Task Panel' : isManagerPanel ? 'Manager Panel' : isTeamLeadPanel ? 'Team Lead Panel' : 'My Tasks'
+  const pageTitle = isTodoPage ? 'My Todos' : isCreatePage ? 'Create Task' : isApprovalRequiredPage ? 'Approval Required' : isExceededDeadlinePage ? 'Exceeded Deadline Tasks' : isPendingPage ? 'Pending Tasks' : isCreatedByMePage ? 'Tasks Created by Me' : isAssignedToMePage ? 'Tasks Assigned to Me' : isAdminPanel ? 'Task Monitor' : isDirectorPanel ? 'Director Task Panel' : isManagerPanel ? 'Manager Panel' : isTeamLeadPanel ? 'Team Lead Panel' : 'My Tasks'
   const panelDescription = isApprovalRequiredPage ? 'Submitted tasks waiting for your approval or decline decision.' : isCreatedByMePage ? 'Tasks you created, including work assigned across the reporting ladder.' : isAssignedToMePage ? 'Tasks currently assigned to you.' : isAdminPanel ? 'All tasks across managers, team leads, and team members' : isDirectorPanel ? 'All tasks across your reporting hierarchy and department teams' : isManagerPanel ? 'Your work and tasks across all of your team leads and members' : isTeamLeadPanel ? 'Your work and tasks assigned to your team members' : 'Tasks assigned to you'
   const apiPath = isTodoPage ? '/todos' : '/tasks'
   const listQuery = new URLSearchParams()
   if (isAllTasksPage) {
     listQuery.set('page', String(taskPage))
+    listQuery.set('limit', String(TASK_PAGE_SIZE))
     if (statusFilter) listQuery.set('status', statusFilter)
   }
   if (isCreatedByMePage) listQuery.set('createdBy', 'me')
@@ -199,8 +201,25 @@ const TODO = () => {
       ])
       setTodos(todoRes.data)
       if (isAllTasksPage) setTaskTotal(todoRes.meta?.total ?? 0)
-      setUsers(userRes.data)
-      setProjects(projectRes.data)
+      if (isAllTasksPage && isAdminPanel) {
+        const people = new Map<string, UserType>()
+        const taskProjects = new Map<string, ProjectOption>()
+        for (const task of todoRes.data) {
+          for (const participant of [task.createdBy, task.assignee]) {
+            let person = personObject(participant)
+            while (person && !people.has(person._id)) {
+              people.set(person._id, { ...person, manager: personId(person.manager) } as UserType)
+              person = personObject(person.manager)
+            }
+          }
+          if (task.project && typeof task.project === 'object') taskProjects.set(task.project._id, task.project)
+        }
+        setUsers([...people.values()])
+        setProjects([...taskProjects.values()])
+      } else {
+        setUsers(userRes.data)
+        setProjects(projectRes.data)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : `Unable to load ${itemName.toLowerCase()}s`)
     } finally {
@@ -210,7 +229,7 @@ const TODO = () => {
 
   useEffect(() => {
     load()
-  }, [apiPath, canAssign, isAllTasksPage, isApprovalRequiredPage, isAssignedToMePage, isCreatedByMePage, isDirectorPanel, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, listPath, token])
+  }, [apiPath, canAssign, isAdminPanel, isAllTasksPage, isApprovalRequiredPage, isAssignedToMePage, isCreatedByMePage, isDirectorPanel, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, listPath, token])
 
   const visibleTodos = useMemo(() => {
     const query = search.toLowerCase().trim()
@@ -722,12 +741,12 @@ const TODO = () => {
                 <span>
                   <IconifyIcon icon="bx:search-alt" />
                 </span>
-                <input type="search" className="form-control" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${itemName.toLowerCase()} title`} />
+                <input type="search" className="form-control" aria-label="Search tasks" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${itemName.toLowerCase()} title`} />
               </div>
             </div>
             {!isTodoPage && (
               <div style={{ flex: '1 1 240px' }}>
-                <Form.Select value={assigneeFilter} onChange={(event) => setAssigneeFilter(event.target.value)}>
+                <Form.Select aria-label="Filter by assignee" value={assigneeFilter} onChange={(event) => setAssigneeFilter(event.target.value)}>
                   <option value="">All assignees</option>
                   {users.map((person) => (
                     <option key={person._id} value={person._id}>
@@ -739,7 +758,7 @@ const TODO = () => {
             )}
             {!isTodoPage && (
               <div style={{ flex: '1 1 240px' }}>
-                <Form.Select value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)}>
+                <Form.Select aria-label="Filter by creator" value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)}>
                   <option value="">All creators</option>
                   {users.map((person) => (
                     <option key={person._id} value={person._id}>{person.name}</option>
@@ -749,7 +768,7 @@ const TODO = () => {
             )}
             {!isTodoPage && (isAdminPanel || isDirectorPanel) && (
               <div style={{ flex: '1 1 240px' }}>
-                <Form.Select value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
+                <Form.Select aria-label="Filter by manager team" value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
                   <option value="">All manager teams</option>
                   {managers.map((manager) => <option key={manager._id} value={manager._id}>{manager.name}'s team</option>)}
                 </Form.Select>
@@ -757,7 +776,7 @@ const TODO = () => {
             )}
             {!isTodoPage && (
               <div style={{ flex: '1 1 190px' }}>
-                <Form.Select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
+                <Form.Select aria-label="Filter by group" value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
                   <option value="">All groups</option>
                   {groups.map((group) => (
                     <option key={group} value={group}>
@@ -769,7 +788,7 @@ const TODO = () => {
             )}
             {!isTodoPage && (
               <div style={{ flex: '1 1 220px' }}>
-                <Form.Select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+                <Form.Select aria-label="Filter by project" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
                   <option value="">All projects</option>
                   {projects.map((project) => (
                     <option key={project._id} value={project._id}>{project.name}</option>
@@ -778,7 +797,7 @@ const TODO = () => {
               </div>
             )}
             <div style={{ flex: '1 1 190px' }}>
-              <Form.Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); if (isAllTasksPage) setTaskPage(1) }}>
+              <Form.Select aria-label="Filter by status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); if (isAllTasksPage) setTaskPage(1) }}>
                 <option value="">All statuses</option>
                 {(isTodoPage ? todoStatuses : taskStatuses).map((status) => (
                   <option key={status} value={status}>
@@ -788,7 +807,7 @@ const TODO = () => {
               </Form.Select>
             </div>
             <div style={{ flex: '1 1 190px' }}>
-              <Form.Select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}>
+              <Form.Select aria-label="Filter by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}>
                 <option value="">All priorities</option>
                 <option>Low</option>
                 <option>Medium</option>
@@ -919,14 +938,14 @@ const TODO = () => {
                 <th className="border-0 py-2" style={{ width: 130 }}>Status</th>
                 <th className="border-0 py-2" style={{ width: 130 }}>Priority</th>
                 {!isTodoPage && <th className="border-0 py-2 text-center" style={{ width: 80 }}>View</th>}
-                {(isTodoPage || !isAssignedToMePage) && <th className="border-0 py-2 text-center" style={{ width: isTodoPage ? 110 : 80 }}>{isTodoPage ? 'Actions' : 'Update'}</th>}
-                {!isTodoPage && !isAssignedToMePage && <th className="border-0 py-2 text-center" style={{ width: 80 }}>Delete</th>}
+                {(isTodoPage || (!isAssignedToMePage && !isAdminPanel)) && <th className="border-0 py-2 text-center" style={{ width: isTodoPage ? 110 : 80 }}>{isTodoPage ? 'Actions' : 'Update'}</th>}
+                {!isTodoPage && !isAssignedToMePage && !isAdminPanel && <th className="border-0 py-2 text-center" style={{ width: 80 }}>Delete</th>}
               </tr>
             </thead>
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={isTodoPage ? 6 : isAssignedToMePage ? 9 : 11} className="text-center py-5">
+                  <td colSpan={isTodoPage ? 6 : isAdminPanel || isAssignedToMePage ? 9 : 11} className="text-center py-5">
                     <Spinner className="spinner-border-sm me-2" tag="span" />
                     <span className="text-muted">Loading {itemName.toLowerCase()}s...</span>
                   </td>
@@ -982,7 +1001,9 @@ const TODO = () => {
                     </td>}
                     {!isTodoPage && <td>{todo.createdAt ? new Date(todo.createdAt).toLocaleString() : '-'}</td>}
                     <td>
-                      {!isTodoPage ? (
+                      {isAdminPanel ? (
+                        todo.dueDate ? new Date(todo.dueDate).toLocaleDateString() : '—'
+                      ) : !isTodoPage ? (
                         <Form.Control
                           size="sm"
                           type="date"
@@ -1009,7 +1030,9 @@ const TODO = () => {
                       {todo.completedAt && <span className="text-muted fs-13 ms-2">{new Date(todo.completedAt).toLocaleDateString()}</span>}
                     </td>
                     <td className={`text-${priorityColor(todo.priority)}`}>
-                      {!isTodoPage ? (
+                      {isAdminPanel ? (
+                        <Badge bg={priorityColor(todo.priority)} text={priorityColor(todo.priority) === 'warning' ? 'dark' : undefined}>{todo.priority}</Badge>
+                      ) : !isTodoPage ? (
                         <Form.Select size="sm" disabled value={todo.priority} title="Priority is locked after task creation">
                           <option>Low</option>
                           <option>Medium</option>
@@ -1032,7 +1055,7 @@ const TODO = () => {
                         '-'
                       )}
                     </td>}
-                    {(isTodoPage || !isAssignedToMePage) && <td className="text-center">
+                    {(isTodoPage || (!isAssignedToMePage && !isAdminPanel)) && <td className="text-center">
                       {isTodoPage ? (
                         <div className="d-inline-flex gap-1">
                           <Button variant="soft-secondary" size="sm" onClick={() => editTask(todo)} aria-label={`Edit ${todo.title}`}>
@@ -1050,7 +1073,7 @@ const TODO = () => {
                         <span className="text-muted">—</span>
                       )}
                     </td>}
-                    {!isTodoPage && !isAssignedToMePage && <td className="text-center">
+                    {!isTodoPage && !isAssignedToMePage && !isAdminPanel && <td className="text-center">
                       {!isAdminPanel && isCreatedByMePage ? (
                         <Button variant="soft-danger" size="sm" type="button" onClick={() => confirmTaskDeletion(todo)} aria-label={`Delete ${todo.title}`}>
                           <IconifyIcon icon="bx:trash" className="fs-16" />
@@ -1072,11 +1095,11 @@ const TODO = () => {
           </div>
         )}
         {isAllTasksPage && !loading && taskTotal > 0 && (
-          <div className="d-flex justify-content-between align-items-center gap-2 p-3">
-            <span>Page {taskPage} of {Math.ceil(taskTotal / 100)} · {taskTotal} tasks</span>
+          <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 p-3">
+            <span>Page {taskPage} of {Math.ceil(taskTotal / TASK_PAGE_SIZE)} · {taskTotal} tasks</span>
             <div className="d-flex gap-2">
               <Button variant="outline-secondary" size="sm" disabled={taskPage === 1} onClick={() => setTaskPage((page) => page - 1)}>Previous</Button>
-              <Button variant="outline-secondary" size="sm" disabled={taskPage * 100 >= taskTotal} onClick={() => setTaskPage((page) => page + 1)}>Next</Button>
+              <Button variant="outline-secondary" size="sm" disabled={taskPage * TASK_PAGE_SIZE >= taskTotal} onClick={() => setTaskPage((page) => page + 1)}>Next</Button>
             </div>
           </div>
         )}

@@ -100,12 +100,26 @@ test('task creation returns the original task for a retry and rejects a changed 
 
 test('task list supports pagination without a project filter', async () => {
   let offset;
-  Task.find = () => ({ populate() { return this; }, sort() { return this; }, skip(value) { offset = value; return this; }, limit() { return Promise.resolve([]); } });
+  let pageSize;
+  Task.find = () => ({ populate() { return this; }, sort() { return this; }, skip(value) { offset = value; return this; }, limit(value) { pageSize = value; return Promise.resolve([]); } });
   Task.countDocuments = async () => 250;
   const response = res();
   await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { page: '2' } }, response);
   assert.equal(offset, 100);
   assert.deepEqual(response.body.meta, { page: 2, total: 250, limit: 100 });
+  const smallerPage = res();
+  await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { page: '2', limit: '20' } }, smallerPage);
+  assert.equal(offset, 20);
+  assert.equal(pageSize, 20);
+  assert.deepEqual(smallerPage.body.meta, { page: 2, total: 250, limit: 20 });
+  for (const limit of ['0', '101', '1.5', 'invalid']) {
+    const invalidLimit = res();
+    await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { page: '1', limit } }, invalidLimit);
+    assert.equal(invalidLimit.statusCode, 400);
+  }
+  const missingPage = res();
+  await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { limit: '20' } }, missingPage);
+  assert.equal(missingPage.statusCode, 400);
   const invalid = res();
   await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { page: '0' } }, invalid);
   assert.equal(invalid.statusCode, 400);

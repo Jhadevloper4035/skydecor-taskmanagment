@@ -511,6 +511,8 @@ export async function listTasks(req, res) {
     extra.project = req.query.project;
     extra.archivedAt = null;
   }
+  const pageLimit = Number(req.query.limit ?? 100);
+  if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100 || (req.query.limit !== undefined && !projectPage)) return res.status(400).json({ error: { message: 'Enter a valid page size between 1 and 100' } });
   if (req.query.priority !== undefined) {
     if (!TASK_PRIORITIES.includes(req.query.priority)) return res.status(400).json({ error: { message: 'Invalid task priority' } });
     extra.priority = req.query.priority;
@@ -546,11 +548,11 @@ export async function listTasks(req, res) {
     .populate('department project milestone', 'name code dueDate status')
     .sort({ createdAt: -1, _id: -1 });
 
-  if (projectPage) query = query.skip((projectPage - 1) * 100).limit(100);
+  if (projectPage) query = query.skip((projectPage - 1) * pageLimit).limit(pageLimit);
   else query = query.limit(req.user.role === 'director' ? 1000 : 100);
   const [tasks, total] = await Promise.all([query, projectPage ? Task.countDocuments({ ...filter, archivedAt: null }) : Promise.resolve(undefined)]);
 
-  return res.json({ data: await Promise.all(tasks.map(taskData)), ...(projectPage ? { meta: { page: projectPage, total, limit: 100 } } : {}) });
+  return res.json({ data: await Promise.all(tasks.map(taskData)), ...(projectPage ? { meta: { page: projectPage, total, limit: pageLimit } } : {}) });
 }
 
 export async function listReviewQueue(req, res) {
