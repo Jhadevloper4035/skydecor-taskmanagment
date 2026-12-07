@@ -42,13 +42,6 @@ export const MENU_ITEMS: MenuItemType[] = [
     url: '/notifications',
   },
   {
-    key: 'notification-monitor',
-    icon: 'iconamoon:shield-check-duotone',
-    label: 'Notification Monitor',
-    url: '/notifications/monitor',
-    roles: ['superadmin'],
-  },
-  {
     key: 'tasks-leaderboard',
     icon: 'bx:award',
     label: 'Leaderboard',
@@ -158,6 +151,13 @@ export const MENU_ITEMS: MenuItemType[] = [
     label: 'Task Monitor',
     url: '/tasks/all',
     roles: ['admin'],
+  },
+  {
+    key: 'notification-monitor',
+    icon: 'bx:bell',
+    label: 'Notification Monitor',
+    url: '/notifications/monitor',
+    roles: ['superadmin'],
   },
 
   {
