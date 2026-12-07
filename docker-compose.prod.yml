@@ -3,6 +3,8 @@ services:
     image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the Docker Hub backend image tag}
     env_file:
       - ${RUNTIME_ENV_FILE:-./backend/.env.production}
+    environment:
+      CLAMAV_HOST: clamav
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -13,6 +15,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamav_database:/var/lib/clamav
 
   frontend:
     image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to the Docker Hub frontend image tag}
@@ -46,3 +54,6 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  clamav_database:

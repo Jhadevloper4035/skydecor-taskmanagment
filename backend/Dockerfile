@@ -11,4 +11,5 @@ FROM base AS prod
 ENV NODE_ENV=production
 RUN npm ci --omit=dev
 COPY . .
+USER node
 CMD ["npm", "start"]

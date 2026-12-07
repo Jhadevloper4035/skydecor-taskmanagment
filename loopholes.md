@@ -1,47 +1,74 @@
-What this project does: it manages users, reporting relationships, projects, tasks, meetings and notifications. I reviewed the current workspace assuming a normal team with several people working at the same time. This is an evidence-based audit, not a guarantee that every possible loophole has been found.
-
-**I would fix findings 1–4 before deployment.**
-
-### Must fix
-
-1. **An admin can take over the superadmin account.** The admin password-reset endpoint checks the *acting* user’s role but does not protect a superadmin target. An admin can also edit or disable an existing superadmin through the user update endpoint. I reproduced the password reset with isolated test doubles: it returned success. Block admin mutations and password resets against superadmin accounts; test both routes. [Password reset](/home/navroj/absteras/attandance-mangement/backend/src/controllers/user.controller.js:508), [user update](/home/navroj/absteras/attandance-mangement/backend/src/controllers/user.controller.js:374)
-
-2. **Assigned users cannot update their own task status.** If a manager creates a task for a member, the member’s request to move it from To Do to In Progress returns **403**, even though the error says only the assigned user may change status. I reproduced this with isolated test doubles. Check the assignee for ordinary status changes while keeping task-detail and review permissions separate. [Task authorization](/home/navroj/absteras/attandance-mangement/backend/src/controllers/task.controller.js:138), [status check](/home/navroj/absteras/attandance-mangement/backend/src/controllers/task.controller.js:728)
-
-3. **Password-reset attempt limits can be bypassed by concurrent requests.** The code reads the attempt count before checking the submitted code, but the successful delete does not require the count to remain below the limit. Several requests started together can pass the initial check before failed attempts are recorded. Enforce the attempt limit atomically when checking and consuming a code. [Password reset](/home/navroj/absteras/attandance-mangement/backend/src/controllers/auth.controller.js:165)
-
-4. **Login rate limits can be bypassed using different phone formats.** The rate-limit key uses the submitted identifier, while login later removes punctuation from a phone number. Requests using `9876543210`, `987-654-3210` and other formats can reach the same account under different limits. Normalize identifiers before limiting and add independent per-account and per-IP limits. [Rate limiter](/home/navroj/absteras/attandance-mangement/backend/src/middleware/rate-limit.middleware.js:3), [login normalization](/home/navroj/absteras/attandance-mangement/backend/src/controllers/auth.controller.js:70)
-
-5. **Installed dependencies have current security advisories.** `npm audit --omit=dev` reported **6 backend vulnerabilities**—including 2 critical—and **12 frontend vulnerabilities**—including 2 critical. Backend findings include Mongoose, Multer and proxy-address packages. These are package-level findings; I have not proven that every advisory is exploitable through this application. Review applicable advisories, update the lockfiles and run regression tests before deployment. [Backend dependencies](/home/navroj/absteras/attandance-mangement/backend/package.json), [frontend dependencies](/home/navroj/absteras/attandance-mangement/frontend/package.json)
-
-6. **Removed project participants can still receive queued project details.** Project notification events keep the original recipient list. If someone is removed before a delayed event is processed, that event can still create an email or in-app notification containing the project name. Recheck current project access before queuing and sending, as the meeting path already does. [Project notification worker](/home/navroj/absteras/attandance-mangement/backend/src/services/project-notification-outbox.service.js:11)
-
-7. **The notification worker can report healthy while processing fails.** The worker catches per-record and per-model errors and returns normally; the health wrapper then marks the run successful. A queueing failure can therefore leave notifications pending while the worker appears healthy. Report failed scans or track failed events separately and alert on the backlog. [Notification worker](/home/navroj/absteras/attandance-mangement/backend/src/services/project-notification-outbox.service.js:31), [health tracking](/home/navroj/absteras/attandance-mangement/backend/src/services/service-monitor.service.js:15)
-
-### Should fix
-
-8. **“Mark as read” can change email delivery records.** When specific IDs are supplied, the endpoint checks the user ID but not the notification channel. If a user knows the ID of their pending email record, they can mark it `read`, removing it from the worker’s pending queue and making the monitor count misleading. Restrict both branches to in-app notifications and appropriate statuses. [Mark notifications read](/home/navroj/absteras/attandance-mangement/backend/src/controllers/notification.controller.js:89)
-
-9. **The setup route is an exception to “only superadmin can create an admin.”** When no admin exists, someone with the setup secret can create one without signing in as superadmin. This is the existing recovery mechanism, so changing it needs a decision about first-time setup and account recovery. [Admin setup](/home/navroj/absteras/attandance-mangement/backend/src/controllers/setup.controller.js:11)
-
-10. **A successful task save can be reported as a failure.** Task creation saves the task and then writes the audit record. If that second write fails, the request returns an error even though the task exists; a retry can create a duplicate. Make the operation retry-safe and ensure audit failures are reported without obscuring the saved task. [Task creation](/home/navroj/absteras/attandance-mangement/backend/src/controllers/task.controller.js:683)
-
-11. **Email history can display the wrong recipient address.** The monitor populates the user’s *current* email address rather than preserving the address used at send time. If a user’s email changes, old delivery records appear to have been sent to the new address. Store a suitable recipient snapshot for future records, subject to your privacy and retention policy. [Monitor query](/home/navroj/absteras/attandance-mangement/backend/src/controllers/notification.controller.js:133), [email delivery](/home/navroj/absteras/attandance-mangement/backend/src/services/notification.service.js:146)
-
-12. **Department creation can partially succeed.** The legacy API creates the department and then updates selected users separately. If the second operation fails or a user is assigned elsewhere concurrently, the department may exist without all requested assignments even though retrying creation produces a duplicate-code error. Make the writes consistent or clearly report partial results. [Department creation](/home/navroj/absteras/attandance-mangement/backend/src/controllers/project.controller.js:83)
-
-13. **The four account choices are enforced only by the form.** The backend accepts other syntactically valid role names, so a direct user-creation request can create an account type outside Director, Manager, Team Leader and Member. Validate permitted new account types on the server while retaining existing legacy users. [User creation](/home/navroj/absteras/attandance-mangement/backend/src/controllers/user.controller.js:141), [role model](/home/navroj/absteras/attandance-mangement/backend/src/models/user.model.js:49)
-
-The earlier [loopholes report](/home/navroj/absteras/attandance-mangement/loopholes.md) is partly outdated: the current backend test run passed all 27 test files. Backend syntax checks, frontend authentication tests, lint and production build also passed. `git diff --check` reported existing trailing whitespace in `menu-items.ts`.
-
-**Verdict:** hold deployment until the privileged-account, task-status, reset-code and dependency findings are addressed.
-
-I did not modify the code or test production data, live SMTP, S3, authenticated browser workflows or real concurrent load. The review covers the current working tree, which includes undeployed changes.
-
-### Fix reconciliation — 27 November 2026
-
-The findings above are the original audit, retained for context. The working tree now contains fixes for the privileged-account checks, assignee status changes, atomic reset-code attempt reservation, independent login limits, queued project access checks, worker failure reporting, in-app read restrictions, task retry keys, recipient snapshots, department creation and server-side account-type validation. The setup-secret recovery path is intentionally retained by the user's decision.
-
-Production dependency updates removed the backend production advisories and all high and critical frontend production advisories. The frontend production audit still reports one low Quill advisory and two moderate React Router advisories; the router fix requires a major-version upgrade. Development dependencies have additional advisories. Task and department creation log an audit write failure after the main record is saved; that failed central audit entry is not automatically retried. Task retry protection requires the new unique MongoDB index to exist, and clients must send the idempotency key.
-
-Historical email records without an address snapshot cannot identify the original recipient. SMTP acceptance is not delivery confirmation. Real MongoDB concurrency, authenticated browser flows, SMTP, object storage and production infrastructure have not been verified by these tests. No production deployment or data migration has been performed.
+# Skydecor Task Management — Security and Loophole Review
+ 
+- **Repository:** github.com/Jhadevloper4035/skydecor-taskmanagment
+- **Review date:** 2 December 2026
+- **Method:** Code reading of the backend (auth, users, tasks, projects, meetings, todos, uploads), nginx, Docker, CI, the frontend auth flow, git history and `npm audit`. Nothing was run or exploited, so every finding comes from reading the code.
+## Summary
+ 
+The authentication core is solid: scrypt password hashing, rotating refresh tokens, atomic reset-code attempt tracking, signed attachment tokens, and no secrets in git history. The main problems are public exposure of staff data, an abusable login lockout, and several business-logic gaps in task and user management.
+ 
+The earlier `loopholes.md` fixes (admin takeover of superadmin, atomic OTP attempts, in-app-only mark-as-read) check out in the code.
+ 
+## Fix first
+ 
+### 1. Real staff data is public
+The repository is public. `docs/development-users-import.csv` and `docs/development-users.xlsx` appear to contain real names, `@skydecor.in` emails and mobile numbers. Login accepts email or phone, so these are valid usernames. `loopholes.md` also publicly lists known weak spots.
+ 
+**Fix:** Remove the files and purge them from history with `git filter-repo` or BFG. Consider moving `loopholes.md` out of the public repository.
+ 
+### 2. Anyone can lock any user out of login
+The `login-account` limiter (10 attempts per 15 minutes) uses no IP in its key and counts successful logins as well (`rate-limit.middleware.js`, `auth.routes.js`). Ten bad requests from anywhere block a known account, including the admin.
+ 
+**Fix:** Key the account limit by account plus IP, and count only failed attempts.
+ 
+### 3. Self-approval on project tasks
+A project member can create a task, assign it to themselves, submit it for review and approve it. `projectTaskPeople()` allows the creator as assignee, and `canApproveTask()` makes the creator the reviewer for project tasks (`task.controller.js`). Milestones already block this.
+ 
+**Fix:** Reject `assignee === createdBy`, and require the reviewer to differ from the assignee.
+ 
+### 4. A collaborator can reassign someone else's task
+`canUpdateTask` includes collaborators, and `assignee` is not counted as a detail change. A collaborator with an assigner role (team-lead, manager or director) can move the task to their own report.
+ 
+**Fix:** Allow reassignment only by the assignee, creator or accountable owner.
+ 
+### 5. Managers can take over subordinate accounts
+`updateUser` lets directors and managers change a subordinate's `email` and `phone`. A manager could set the email to their own, trigger a password reset, and act as that user. Email and role changes are also not audited; only lock and department changes are.
+ 
+**Fix:** Make email and phone changes admin-only, and audit all of these changes.
+ 
+### 6. Open redirect after login
+`redirectTo` is checked only for a leading `/` and `//` (`useSignIn.ts`). `/\evil.com` passes, and the installed react-router has an advisory for exactly that backslash case. This is likely exploitable but was not tested.
+ 
+**Fix:** Upgrade react-router-dom to 7.18.7 or later, and validate with `new URL()` against `window.location.origin`.
+ 
+## Should fix
+ 
+- **Setup secret is the JWT signing key.** `/auth/setup` compares the typed secret to `AUTH_SECRET`, which also signs access tokens and refresh tokens. The README says this is intentional. Add a separate `SETUP_SECRET`, and enforce a minimum length on `AUTH_SECRET` (currently only two placeholder strings are blocked in `env.js`).
+- **Password reset can be brute-forced from many IPs.** Each reset request resets `attempts` to 0, and the limits are per IP and email only. Add per-account limits regardless of IP.
+- **`phone` is not unique, but login matches on it.** Two accounts can collide, and one account's phone can shadow another's email at login. Add a normalized unique index and do not match phone against email.
+- **Leaderboard is not scoped.** Any logged-in user sees every employee's name, ID and task stats (`listTaskLeaderboard`). The superadmin is included, and results are silently capped at 5000 tasks.
+- **Admin can read, edit and delete everyone's personal todos.** The admin read-only guard covers tasks and projects but not todos.
+- **No security headers on the app.** Neither nginx config sets HSTS, `X-Frame-Options` or CSP, so the app can be framed.
+- **Attachment metadata is spoofable.** The attachment token signs only `key` and `checksum`, so `originalName`, `contentType` and `size` can be forged. There is also no malware scan, and CSV formula injection is possible.
+- **Backend container runs as root.** Add `USER node` to the Dockerfile.
+- **Frontend dependencies have advisories.** `npm audit` shows one high (react-router) and one low (quill). The backend shows 0. There is no dependency scanning in CI.
+## Minor
+ 
+- `restoreTask` is unreachable. Only admin passes its check, but the task router blocks admin writes, so archived tasks cannot be restored. The admin branch in `deleteTask` is likewise dead.
+- Express 5 leaves `req.body` undefined when no body is sent. `login` and other handlers then throw a 500 and log a stack trace instead of returning 400.
+- Reusing an old refresh token logs the user out of every device. Two tabs racing can trigger it.
+- nginx `client_max_body_size 25m` is below the 5 x 10 MB upload limit.
+- `.playwright-mcp/` snapshots are committed and should be gitignored.
+## What checked out well
+ 
+- Passwords hashed with scrypt, constant-time comparisons, reset codes stored only as HMAC hashes.
+- Refresh token rotation with reuse detection, session versioning, and access-token revocation.
+- Access token held in memory on the frontend, refresh token in an httpOnly cookie, no `dangerouslySetInnerHTML`.
+- Regex inputs are escaped, query parsing blocks operator injection, and email HTML is escaped.
+- nginx overwrites `X-Forwarded-For`, and the backend port is not published in production.
+- No secrets, env files or cloud keys anywhere in git history.
+## Sources
+ 
+- Repository: https://github.com/Jhadevloper4035/skydecor-taskmanagment
+- React Router redirect advisory: https://github.com/advisories/GHSA-wrjc-x8rr-h8h6
+ 

@@ -20,6 +20,9 @@ frontend/.env.*
 *.credentials.*
 credentials.json
 docs/*[Cc]redentials*.csv
+docs/development-users-import.csv
+docs/development-users.xlsx
+.playwright-mcp/
 backend/data/organization-users.json
 service-account*.json
 *.pem

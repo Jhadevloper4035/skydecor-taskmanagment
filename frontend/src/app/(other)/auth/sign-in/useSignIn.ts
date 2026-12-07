@@ -6,6 +6,7 @@ import * as yup from 'yup'
 import { useNotificationContext } from '@/context/useNotificationContext'
 import { useAuthStore } from '@/store/authStore'
 import { dashboardPath } from '@/helpers/dashboardPath'
+import { safeRedirect } from '@/helpers/safeRedirect'
 
 const useSignIn = () => {
   const navigate = useNavigate()
@@ -31,9 +32,7 @@ const useSignIn = () => {
   type LoginFormFields = yup.InferType<typeof loginFormSchema>
 
   const redirectUser = (role?: string) => {
-    const redirectLink = searchParams.get('redirectTo')
-    if (redirectLink?.startsWith('/') && !redirectLink.startsWith('//') && !redirectLink.startsWith('/auth/')) navigate(redirectLink)
-    else navigate(dashboardPath(role))
+    navigate(safeRedirect(searchParams.get('redirectTo'), window.location.origin) || dashboardPath(role))
   }
 
   const login = handleSubmit(async (values: LoginFormFields) => {

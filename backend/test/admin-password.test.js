@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
 import { resetUserPassword, updateUser } from '../src/controllers/user.controller.js';
 import { User } from '../src/models/user.model.js';
@@ -8,8 +8,9 @@ import { PasswordResetOtp } from '../src/models/password-reset-otp.model.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { verifyPassword } from '../src/services/password.service.js';
 
-const original = { find: User.findById, update: User.findByIdAndUpdate, revoke: AuthSession.updateMany, otp: PasswordResetOtp.deleteMany, audit: AuditLog.create };
-afterEach(() => { User.findById = original.find; User.findByIdAndUpdate = original.update; AuthSession.updateMany = original.revoke; PasswordResetOtp.deleteMany = original.otp; AuditLog.create = original.audit; });
+const original = { find: User.findById, update: User.findByIdAndUpdate, revoke: AuthSession.updateMany, otp: PasswordResetOtp.deleteMany, audit: AuditLog.create, transaction: mongoose.connection.transaction };
+beforeEach(() => { mongoose.connection.transaction = async (fn) => fn({}); });
+afterEach(() => { User.findById = original.find; User.findByIdAndUpdate = original.update; AuthSession.updateMany = original.revoke; PasswordResetOtp.deleteMany = original.otp; AuditLog.create = original.audit; mongoose.connection.transaction = original.transaction; });
 const id = new mongoose.Types.ObjectId();
 function response() { return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } }; }
 
@@ -28,7 +29,7 @@ test('admin password reset hashes the password, invalidates sessions and audits 
   User.findByIdAndUpdate = async (_id, data) => { update = data; return { _id: id }; };
   AuthSession.updateMany = async (filter) => { revoked = filter; };
   PasswordResetOtp.deleteMany = async (filter) => { otp = filter; };
-  AuditLog.create = async (data) => { audit = data; };
+  AuditLog.create = async (data) => { audit = Array.isArray(data) ? data[0] : data; return Array.isArray(data) ? data : [data]; };
   const result = response();
   await resetUserPassword({ user: { _id: id, role: 'admin' }, params: { id: String(id) }, body: { password: 'new safe password' } }, result);
   assert.equal(result.statusCode, 200);
@@ -69,11 +70,20 @@ test('locking a user changes the session version and revokes their sessions', as
   User.findByIdAndUpdate = async (_id, data) => { update = data; return { _id: id, role: 'sales', ...data }; };
   AuthSession.updateMany = async (filter) => { revoked = filter; };
   PasswordResetOtp.deleteMany = async () => ({});
-  AuditLog.create = async (data) => { audit = data; };
+  AuditLog.create = async (data) => { audit = Array.isArray(data) ? data[0] : data; return Array.isArray(data) ? data : [data]; };
   const result = response();
   await updateUser({ user: { _id: id, role: 'admin' }, params: { id: String(id) }, body: { status: 'suspended' } }, result);
   assert.equal(result.statusCode, 200);
   assert.ok(update.sessionVersion);
   assert.deepEqual(revoked, { user: id, revokedAt: null });
   assert.equal(audit.action, 'account-locked');
+});
+
+test('login detail changes are not written when the audit record cannot be saved', async () => {
+  User.findById = async () => ({ _id: id, role: 'sales', email: 'old@example.com', phone: '123456', status: 'active' });
+  let updated = false;
+  User.findByIdAndUpdate = async () => { updated = true; };
+  AuditLog.create = async () => { throw new Error('audit unavailable'); };
+  await assert.rejects(updateUser({ user: { _id: id, role: 'admin' }, params: { id: String(id) }, body: { email: 'new@example.com' } }, response()), /audit unavailable/);
+  assert.equal(updated, false);
 });

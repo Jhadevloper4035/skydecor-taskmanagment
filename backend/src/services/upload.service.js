@@ -5,6 +5,7 @@ import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } fro
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import sharp from 'sharp';
 import { env } from '../config/env.js';
+import { scanUpload } from './malware-scan.service.js';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_UPLOAD_FILES = 5;
@@ -59,7 +60,7 @@ const TYPES = [
     mimes: ['text/csv', 'application/csv', 'application/vnd.ms-excel'],
     contentType: 'text/csv',
     outputExtension: 'csv',
-    matches: isSafeText,
+    matches: isSafeCsv,
   },
   {
     key: 'doc',
@@ -142,6 +143,30 @@ function isSafeText(buffer) {
   }
 }
 
+function isSafeCsv(buffer) {
+  if (!isSafeText(buffer)) return false;
+  const text = textDecoder.decode(buffer).replace(/^\uFEFF/, '');
+  let field = '';
+  let quoted = false;
+  let closed = false;
+  for (let i = 0; i <= text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') { field += '"'; i += 1; }
+      else if (char === '"') { quoted = false; closed = true; }
+      else if (char === undefined) return false;
+      else field += char;
+    } else if (char === ',' || char === '\n' || char === '\r' || char === undefined) {
+      if (/^[\s\u0000-\u001f]*[=+@-]/.test(field)) return false;
+      field = '';
+      closed = false;
+    } else if (char === '"' && field === '' && !closed) quoted = true;
+    else if (char === '"' || closed) return false;
+    else field += char;
+  }
+  return true;
+}
+
 function isOleDocument(buffer) {
   return buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
 }
@@ -176,8 +201,8 @@ function isTrustedUploadKey(key) {
   return typeof key === 'string' && key.startsWith(`${env.s3.uploadPrefix}/`) && !key.startsWith(`${env.s3.uploadPrefix}/pending/`) && !key.includes('..');
 }
 
-export function createAttachmentToken({ key, checksum }) {
-  return createHmac('sha256', env.authSecret).update(`${key}:${checksum || ''}`).digest('base64url');
+export function createAttachmentToken({ key, checksum, originalName, contentType, size }) {
+  return createHmac('sha256', env.authSecret).update(JSON.stringify([key, checksum || '', originalName, contentType, size])).digest('base64url');
 }
 
 export function trustedAttachment(file) {
@@ -249,6 +274,8 @@ export async function uploadMultipartFiles(files, user) {
         throw uploadError(400, `Unsupported or suspicious file: ${file.originalname}`);
       }
 
+      await scanUpload(file.buffer);
+
       const body = await compressIfImage(file, type);
       if (body.length > MAX_UPLOAD_BYTES) {
         throw uploadError(400, `File is too large after processing: ${file.originalname}`);
@@ -284,7 +311,7 @@ export async function uploadMultipartFiles(files, user) {
         size: body.length,
         compressed: body.length < file.size,
         checksum,
-        attachmentToken: createAttachmentToken({ key, checksum }),
+        attachmentToken: createAttachmentToken({ key, checksum, originalName: file.originalname, contentType: type.contentType, size: body.length }),
       });
     }
     return uploads;

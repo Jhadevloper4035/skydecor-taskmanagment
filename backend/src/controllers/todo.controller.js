@@ -2,14 +2,8 @@ import { Todo, TODO_PRIORITIES, TODO_STATUSES } from '../models/todo.model.js';
 import { User } from '../models/user.model.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const ADMIN_ROLES = ['admin'];
-
-function canManageTodos(user) {
-  return ADMIN_ROLES.includes(user.role);
-}
-
 function todoQueryFor(user, extra = {}) {
-  return canManageTodos(user) ? extra : { ...extra, assignedTo: user._id };
+  return { ...extra, assignedTo: user._id };
 }
 
 function populateTodo(todo) {
@@ -57,16 +51,12 @@ export async function listTodos(req, res) {
 }
 
 export async function listTodoAssignees(req, res) {
-  if (!canManageTodos(req.user)) {
-    return res.status(403).json({ error: { message: 'Forbidden' } });
-  }
-
-  const users = await User.find({ status: 'active' }).select('name email role status').sort({ name: 1 }).limit(100);
-  res.json({ data: users });
+  return res.status(403).json({ error: { message: 'Personal todos cannot be assigned to others' } });
 }
 
 export async function createTodo(req, res) {
-  const assignedTo = canManageTodos(req.user) ? req.body.assignedTo : req.user._id;
+  const assignedTo = req.user._id;
+  if (req.body.assignedTo !== undefined && String(req.body.assignedTo) !== String(assignedTo)) return res.status(403).json({ error: { message: 'Personal todos cannot be assigned to others' } });
 
   if (!req.body.title?.trim()) {
     return res.status(400).json({ error: { message: 'Task title is required' } });
@@ -104,15 +94,9 @@ export async function updateTodo(req, res) {
   }
 
   if (req.body.assignedTo !== undefined) {
-    if (!canManageTodos(req.user)) {
+    if (String(req.body.assignedTo) !== String(req.user._id)) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
-
-    const assignee = await User.findOne({ _id: req.body.assignedTo, status: 'active' });
-    if (!assignee) {
-      return res.status(400).json({ error: { message: 'Assign task to an active user' } });
-    }
-    todo.assignedTo = assignee._id;
   }
 
   patchTodo(todo, req.body, req.user._id);

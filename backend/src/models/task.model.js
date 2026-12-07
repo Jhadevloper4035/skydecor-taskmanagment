@@ -160,6 +160,7 @@ const taskSchema = new mongoose.Schema(
 taskSchema.index({ project: 1, milestone: 1, archivedAt: 1 });
 taskSchema.index({ createdBy: 1, creationRequestKey: 1 }, { unique: true, partialFilterExpression: { creationRequestKey: { $type: 'string' } } });
 taskSchema.index({ archivedAt: 1, dueDate: 1 });
+taskSchema.index({ assignee: 1, createdAt: 1, archivedAt: 1 });
 addNotificationOutbox(taskSchema);
 taskSchema.pre(/^find/, function hideArchivedTasks() {
   if (!this.getOptions().withArchived) this.where({ archivedAt: null });

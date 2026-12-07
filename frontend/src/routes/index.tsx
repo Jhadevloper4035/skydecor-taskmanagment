@@ -31,6 +31,7 @@ const MyMeetings = lazy(() => import('@/app/(admin)/meetings/page'))
 const UpcomingProjectMeetings = lazy(() => import('@/app/(admin)/meetings/upcoming'))
 const TeamReports = lazy(() => import('@/app/(admin)/reports/teams/page'))
 const TaskLeaderboard = lazy(() => import('@/app/(admin)/tasks/leaderboard/page'))
+const ArchivedTasks = lazy(() => import('@/app/(admin)/tasks/archived/page'))
 
 // Pages Routes
 const Profile = lazy(() => import('@/app/(admin)/pages/profile/page'))
@@ -284,6 +285,7 @@ const generalRoutes: RoutesProps[] = [
 ]
 
 const appsRoutes: RoutesProps[] = [
+  { name: 'Archived Tasks', path: '/tasks/archived', element: <ArchivedTasks /> },
   {
     name: 'Create Task',
     path: '/tasks/create',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { createUser, getUser, listHierarchyUsers, listUsers, updateUser } from '../src/controllers/user.controller.js';
 import { User } from '../src/models/user.model.js';
 import { Department } from '../src/models/department.model.js';
@@ -23,6 +23,8 @@ const originalCountDocuments = User.countDocuments;
 const originalDepartmentExists = Department.exists;
 const originalAuditCreate = AuditLog.create;
 const originalCreateIndex = User.collection.createIndex;
+const originalTransaction = mongoose.connection.transaction;
+beforeEach(() => { mongoose.connection.transaction = async (fn) => fn({}); });
 
 function res() {
   return {
@@ -62,6 +64,28 @@ afterEach(() => {
   Department.exists = originalDepartmentExists;
   AuditLog.create = originalAuditCreate;
   User.collection.createIndex = originalCreateIndex;
+  mongoose.connection.transaction = originalTransaction;
+});
+
+test('managers cannot change subordinate login details', async () => {
+  User.findById = async () => ({ _id: 'lead-1', role: 'team-lead', email: 'user@example.com', phone: '123456' });
+  for (const body of [{ email: 'other@example.com' }, { phone: '654321' }]) {
+    const response = res();
+    await updateUser({ user: { _id: 'manager-1', role: 'manager' }, params: { id: 'lead-1' }, body }, response);
+    assert.equal(response.statusCode, 403);
+  }
+});
+
+test('unchanged login details are not written over a concurrent admin change', async () => {
+  const current = { _id: 'lead-1', role: 'team-lead', manager: 'manager-1', email: 'old@example.com', phone: '123456', status: 'active' };
+  User.findById = async () => ({ ...current });
+  let saved;
+  User.findByIdAndUpdate = async (_id, update) => { saved = { ...current, email: 'new@example.com', phone: '654321', ...update }; return saved; };
+  const response = res();
+  await updateUser({ user: { _id: 'manager-1', role: 'manager' }, params: { id: 'lead-1' }, body: { name: 'Updated', email: current.email, phone: current.phone } }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(saved.email, 'new@example.com');
+  assert.equal(saved.phone, '654321');
 });
 
 test('superadmin can create an admin only if one does not already exist', async () => {
@@ -114,7 +138,7 @@ test('only admins can assign or clear an active department', async () => {
   User.findById = async () => user;
   Department.exists = async (filter) => filter._id === department && filter.status === 'active';
   User.findByIdAndUpdate = async (_id, update) => { saved = update; user = { ...user, ...update }; return user; };
-  AuditLog.create = async (entry) => { audits.push(entry); };
+  AuditLog.create = async (entry) => { audits.push(...(Array.isArray(entry) ? entry : [entry])); return Array.isArray(entry) ? entry : [entry]; };
   const request = { user: { _id: actor, role: 'admin' }, params: { id: String(userId) } };
 
   const denied = res();
@@ -553,6 +577,7 @@ test('director cannot create a team lead directly', async () => {
 });
 
 test('director keeps a promoted manager in their own branch', async () => {
+  AuditLog.create = async () => [{}];
   User.findById = async () => ({ _id: 'lead-1', role: 'team-lead', manager: 'manager-1' });
   User.findOne = async (filter) => ({ _id: filter._id, role: 'director', status: 'active' });
   User.countDocuments = async () => 0;

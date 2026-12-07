@@ -3,6 +3,9 @@ export function notFound(req, res) {
 }
 
 export function errorHandler(err, req, res, next) {
+  if (err.code === 11000 && (err.keyPattern?.phone || err.keyPattern?.email)) {
+    return res.status(409).json({ error: { message: 'Email or mobile number is already in use' } });
+  }
   if (err.name === 'MulterError') {
     return res.status(400).json({ error: { message: err.message } });
   }

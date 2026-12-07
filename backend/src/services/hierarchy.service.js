@@ -32,3 +32,29 @@ export async function descendantIds(userId) {
 
   return [...visited];
 }
+
+export async function allDescendantIds(userId) {
+  const visited = new Set([String(userId)]);
+  let frontier = [userId];
+  while (frontier.length) {
+    const next = [];
+    for (let offset = 0; offset < frontier.length; offset += 500) {
+      const parents = frontier.slice(offset, offset + 500);
+      const cursor = User.find({
+        status: 'active',
+        role: { $nin: PRIVILEGED_ROLES },
+        $or: [
+          { reportingTo: { $in: parents } },
+          { reportingTo: { $exists: false }, manager: { $in: parents } },
+          { reportingTo: { $exists: false }, additionalDirectors: { $in: parents } },
+        ],
+      }).select('_id').cursor();
+      for await (const user of cursor) {
+        const id = String(user._id);
+        if (!visited.has(id)) { visited.add(id); next.push(user._id); }
+      }
+    }
+    frontier = next;
+  }
+  return [...visited];
+}

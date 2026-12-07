@@ -236,14 +236,17 @@ const TaskDetail = () => {
   )
   const latestSubmission = task?.reviewSubmissions?.[task.reviewSubmissions.length - 1]
   const hasPendingSubmission = Boolean(latestSubmission && (!latestSubmission.decision || latestSubmission.decision === 'pending'))
-  const canSubmitForReview = Boolean(currentUser?.role !== 'admin' && task && task.status !== 'Done' && (task.status !== 'Review' || !hasPendingSubmission) && personId(task.assignee) === currentUser?._id)
-  const canApprove = Boolean(
+  const selfAssignedProjectTask = Boolean(task?.project && personId(task.createdBy) === personId(task.assignee))
+  const canSubmitForReview = Boolean(currentUser?.role !== 'admin' && task && !selfAssignedProjectTask && task.status !== 'Done' && (task.status !== 'Review' || !hasPendingSubmission) && personId(task.assignee) === currentUser?._id)
+  const canDecline = Boolean(
     task
     && currentUser?.role !== 'admin'
     && task.status === 'Review'
     && hasPendingSubmission
-    && personId(task.project ? task.createdBy : task.accountableOwner) === currentUser?._id,
+    && personId(task.project ? task.createdBy : task.accountableOwner) === currentUser?._id
+    && personId(task.assignee) !== currentUser?._id,
   )
+  const canApprove = canDecline && personId(latestSubmission?.submittedBy) !== currentUser?._id
   const latestReviewRejection = task?.reviewRejections?.length
     ? task.reviewRejections[task.reviewRejections.length - 1]
     : undefined
@@ -535,6 +538,7 @@ const TaskDetail = () => {
               <Card>
                 <CardBody>
                   <h4 className="card-title mb-2">Completion approval</h4>
+                  {selfAssignedProjectTask && <Alert variant="warning" className="py-2 fs-13">The creator must reassign this task before it can be submitted or reviewed.</Alert>}
                   {task.status === 'Review' && !hasPendingSubmission ? (
                     <Alert variant="warning" className="py-2 fs-13">The assignee must submit the completed work before it can be reviewed.</Alert>
                   ) : task.status === 'Review' ? (
@@ -548,7 +552,7 @@ const TaskDetail = () => {
                       <div>{latestReviewRejection.comment}</div>
                     </Alert>
                   )}
-                  {canApprove && (
+                  {canDecline && (
                     <Form onSubmit={declineReview}>
                       <Form.Group className="mb-3">
                         <Form.Label>Approval or decline message</Form.Label>
@@ -562,7 +566,7 @@ const TaskDetail = () => {
                         <Form.Text className="text-muted">Optional when approving and required when declining. Review decisions do not accept attachments.</Form.Text>
                       </Form.Group>
                       <div className="d-flex gap-2 flex-wrap">
-                        <Button type="button" variant="success" onClick={() => changeReviewStatus('Done')} disabled={reviewSaving}>{reviewSaving ? 'Saving...' : 'Approve completion'}</Button>
+                        {canApprove && <Button type="button" variant="success" onClick={() => changeReviewStatus('Done')} disabled={reviewSaving}>{reviewSaving ? 'Saving...' : 'Approve completion'}</Button>}
                         <Button type="submit" variant="outline-danger" disabled={reviewSaving}>Decline with note</Button>
                       </div>
                     </Form>

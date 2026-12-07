@@ -18,7 +18,7 @@ function safeEqual(left, right) {
   return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }
 
-export function createAccessToken(user, { jti = randomUUID(), expiresInSeconds = ACCESS_TOKEN_TTL_SECONDS } = {}) {
+export function createAccessToken(user, { jti = randomUUID(), expiresInSeconds = ACCESS_TOKEN_TTL_SECONDS, familyId } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const header = encode({ alg: 'HS256', typ: 'JWT' });
   const payload = encode({
@@ -27,6 +27,7 @@ export function createAccessToken(user, { jti = randomUUID(), expiresInSeconds =
     type: 'access',
     jti,
     sessionVersion: user.sessionVersion || null,
+    ...(familyId ? { familyId } : {}),
     iat: now,
     exp: now + expiresInSeconds,
   });

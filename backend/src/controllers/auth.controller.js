@@ -67,23 +67,27 @@ function logAuth(event, req, details = {}) {
 }
 
 export async function login(req, res) {
-  const { password } = req.body;
-  const identifier = String(req.body.identifier ?? req.body.email ?? '').trim();
+  const { password } = req.body || {};
+  const identifier = String(req.body?.identifier ?? req.body?.email ?? '').trim();
   const normalizedIdentifier = identifier.toLowerCase();
-  const normalizedPhone = identifier.replace(/[^\d+]/g, '');
+  const normalizedPhone = identifier.replace(/\D/g, '');
 
   if (!identifier || !password) {
     logAuth('auth.login.missing_credentials', req);
     return res.status(400).json({ error: { message: 'User ID and password are required' } });
   }
 
-  const loginFilters = [{ email: normalizedIdentifier }, { phone: identifier }];
-  if (normalizedPhone !== identifier) loginFilters.push({ phone: normalizedPhone });
-
-  const user = await User.findOne({ $or: loginFilters }).select('+passwordHash +sessionVersion');
+  let user;
+  if (identifier.includes('@')) {
+    user = await User.findOne({ email: normalizedIdentifier }).select('+passwordHash +sessionVersion');
+  } else if (/^[\d+().\s-]+$/.test(identifier) && normalizedPhone.length >= 6 && normalizedPhone.length <= 20) {
+    const phonePattern = new RegExp(`^[+()\\s.-]*${normalizedPhone.split('').join('[()\\s.-]*')}[()\\s.-]*$`);
+    const matches = await User.find({ phone: phonePattern }).select('+passwordHash +sessionVersion').limit(2);
+    if (matches.length === 1) [user] = matches;
+  }
 
   if (!user || user.status !== 'active' || (user.role === 'superadmin' && await User.countDocuments({ role: 'superadmin' }) !== 1) || !(await verifyPassword(password, user.passwordHash))) {
-    logAuth('auth.login.failed', req, { identifier: normalizedIdentifier });
+    logAuth('auth.login.failed', req);
     return res.status(401).json({ error: { message: 'Invalid user ID or password' } });
   }
 
@@ -92,7 +96,7 @@ export async function login(req, res) {
 
   const session = await createSession(user, req);
   setRefreshCookie(res, session.refreshToken, session.refreshTokenExpiresAt);
-  logAuth('auth.login.succeeded', req, { userId: String(user._id), identifier: normalizedIdentifier });
+  logAuth('auth.login.succeeded', req, { userId: String(user._id) });
 
   return res.json({ data: authResponse({ ...session, user }) });
 }

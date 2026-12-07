@@ -108,6 +108,7 @@ export const MENU_ITEMS: MenuItemType[] = [
         url: '/tasks/created-by-me',
         parentKey: 'task-management',
       },
+      { key: 'tasks-archived', label: 'Archived Tasks', url: '/tasks/archived', parentKey: 'task-management' },
       {
         key: 'tasks-assigned-to-me',
         label: 'Tasks Assigned to Me',

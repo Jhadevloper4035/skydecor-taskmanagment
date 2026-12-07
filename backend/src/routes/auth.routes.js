@@ -9,10 +9,10 @@ export const authRouter = Router();
 
 authRouter.get('/setup/status', asyncHandler(rateLimit({ scope: 'setup-status', limit: 30, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(setupStatus));
 authRouter.post('/setup', asyncHandler(rateLimit({ scope: 'setup', limit: 5, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(setupAdmin));
-authRouter.post('/login', asyncHandler(rateLimit({ scope: 'login-ip', limit: 100, windowMs: 15 * 60 * 1000, byIpOnly: true })), asyncHandler(rateLimit({ scope: 'login-account', limit: 10, windowMs: 15 * 60 * 1000, byAccountOnly: true })), asyncHandler(login));
+authRouter.post('/login', asyncHandler(rateLimit({ scope: 'login-ip', limit: 100, windowMs: 15 * 60 * 1000, byIpOnly: true, skipSuccessful: true })), asyncHandler(rateLimit({ scope: 'login-account', limit: 10, windowMs: 15 * 60 * 1000, skipSuccessful: true })), asyncHandler(login));
 authRouter.post('/refresh', asyncHandler(rateLimit({ scope: 'refresh', limit: 60, windowMs: 15 * 60 * 1000 })), asyncHandler(refresh));
 authRouter.post('/logout', asyncHandler(logout));
-authRouter.post('/password-reset/request', asyncHandler(rateLimit({ scope: 'password-reset-request', limit: 5, windowMs: 60 * 60 * 1000 })), asyncHandler(requestPasswordReset));
-authRouter.post('/password-reset/confirm', asyncHandler(rateLimit({ scope: 'password-reset-confirm', limit: 10, windowMs: 15 * 60 * 1000 })), asyncHandler(resetPassword));
+authRouter.post('/password-reset/request', asyncHandler(rateLimit({ scope: 'password-reset-request', limit: 5, windowMs: 60 * 60 * 1000 })), asyncHandler(rateLimit({ scope: 'password-reset-request-account', limit: 10, windowMs: 60 * 60 * 1000, byAccountOnly: true })), asyncHandler(requestPasswordReset));
+authRouter.post('/password-reset/confirm', asyncHandler(rateLimit({ scope: 'password-reset-confirm', limit: 10, windowMs: 15 * 60 * 1000 })), asyncHandler(rateLimit({ scope: 'password-reset-confirm-account', limit: 10, windowMs: 15 * 60 * 1000, byAccountOnly: true })), asyncHandler(resetPassword));
 authRouter.post('/change-password', asyncHandler(authenticate), asyncHandler(rateLimit({ scope: 'change-password', limit: 5, windowMs: 15 * 60 * 1000 })), asyncHandler(changePassword));
 authRouter.get('/me', asyncHandler(authenticate), me);

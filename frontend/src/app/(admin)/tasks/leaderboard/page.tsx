@@ -36,6 +36,8 @@ const TaskLeaderboard = () => {
   const [month, setMonth] = useState(currentMonth)
   const [level, setLevel] = useState<LeaderboardLevel>('individual')
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -43,11 +45,13 @@ const TaskLeaderboard = () => {
     if (!token) return
     setLoading(true)
     setError('')
-    apiFetch<{ data: LeaderboardEntry[] }>(`/tasks/leaderboard?month=${encodeURIComponent(month)}&level=${level}`, { token })
-      .then((response) => setEntries(response.data))
-      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load leaderboard'))
-      .finally(() => setLoading(false))
-  }, [level, month, token])
+    let cancelled = false
+    apiFetch<{ data: LeaderboardEntry[]; meta: { total: number } }>(`/tasks/leaderboard?month=${encodeURIComponent(month)}&level=${level}&page=${page}`, { token })
+      .then((response) => { if (!cancelled) { setEntries(response.data); setTotal(response.meta.total) } })
+      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Unable to load leaderboard') })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [level, month, page, token])
 
   return (
     <>
@@ -62,11 +66,11 @@ const TaskLeaderboard = () => {
           <div className="d-flex align-items-end gap-3 flex-wrap mb-4">
             <Form.Group className="mb-0" style={{ minWidth: 180 }}>
               <Form.Label className="small text-muted mb-1">Month</Form.Label>
-              <Form.Control type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+              <Form.Control type="month" value={month} onChange={(event) => { setMonth(event.target.value); setPage(1) }} />
             </Form.Group>
             <ButtonGroup className="flex-nowrap" aria-label="Leaderboard level">
               {(Object.keys(levelContent) as LeaderboardLevel[]).map((item) => (
-                <Button key={item} type="button" variant={level === item ? 'primary' : 'outline-primary'} onClick={() => setLevel(item)}>
+                <Button key={item} type="button" variant={level === item ? 'primary' : 'outline-primary'} onClick={() => { setLevel(item); setPage(1) }}>
                   {levelContent[item].label}
                 </Button>
               ))}
@@ -88,6 +92,7 @@ const TaskLeaderboard = () => {
               </Table>
             </div>
           )}
+          {total > 50 && <div className="d-flex align-items-center gap-2 mt-3"><Button variant="outline-primary" size="sm" disabled={loading || page === 1} onClick={() => setPage(page - 1)}>Previous</Button><span>Page {page} of {Math.ceil(total / 50)}</span><Button variant="outline-primary" size="sm" disabled={loading || page * 50 >= total} onClick={() => setPage(page + 1)}>Next</Button></div>}
         </CardBody>
       </Card>
     </>

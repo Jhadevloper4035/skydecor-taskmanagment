@@ -37,6 +37,10 @@ app.set('trust proxy', createTrustProxySetting());
 app.use(helmet());
 app.use(cors(createCorsOptions()));
 app.use(express.json({ limit: '1mb' }));
+app.use((req, _res, next) => {
+  if (req.body === undefined && !req.is('multipart/form-data')) req.body = {};
+  next();
+});
 
 app.use('/health', healthRouter);
 app.use('/api/auth', authRouter);

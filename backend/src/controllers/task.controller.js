@@ -3,7 +3,7 @@ import { Milestone } from '../models/milestone.model.js';
 import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
 import { AuditLog } from '../models/audit-log.model.js';
-import { descendantIds, directReports } from '../services/hierarchy.service.js';
+import { allDescendantIds, descendantIds, directReports } from '../services/hierarchy.service.js';
 import { recordAudit } from '../services/audit.service.js';
 import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
@@ -16,7 +16,7 @@ const TASK_ASSIGNER_ROLES = [...TASK_MANAGEMENT_ADMIN_ROLES, 'director', 'manage
 const LEADERBOARD_LEVELS = {
   manager: { roles: ['manager'] },
   'team-lead': { roles: ['team-lead'] },
-  individual: { excludedRoles: ['admin', 'director', 'manager', 'team-lead'] },
+  individual: { excludedRoles: ['admin', 'superadmin', 'director', 'manager', 'team-lead'] },
 };
 
 function canManageAllTasks(user) {
@@ -40,7 +40,11 @@ function canAssignToRole(user, assigneeRole) {
 }
 
 function canApproveTask(user, task) {
-  return userId(user) === userId(task.project ? task.createdBy : task.accountableOwner);
+  return userId(user) !== userId(task.assignee) && userId(user) !== userId(latestPendingSubmission(task)?.submittedBy) && userId(user) === userId(task.project ? task.createdBy : task.accountableOwner);
+}
+
+function canRejectTask(user, task) {
+  return userId(user) !== userId(task.assignee) && userId(user) === userId(task.project ? task.createdBy : task.accountableOwner);
 }
 
 async function findReviewableTask(user, taskId) {
@@ -575,46 +579,42 @@ export async function listTaskLeaderboard(req, res) {
   const level = String(req.query.level || 'individual').trim();
   const levelConfig = LEADERBOARD_LEVELS[level];
   if (!levelConfig) return res.status(400).json({ error: { message: 'Select a valid leaderboard level' } });
+  const page = Number(req.query.page ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.status(400).json({ error: { message: 'Select a valid page' } });
+  const limit = 50;
 
   const userFilter = {
     status: 'active',
     ...(levelConfig.roles ? { role: { $in: levelConfig.roles } } : { role: { $nin: levelConfig.excludedRoles } }),
   };
-
-  const [users, tasks] = await Promise.all([
-    User.find(userFilter).select('_id name role').sort({ name: 1 }).limit(1000),
-    Task.find({ createdAt: { $gte: range.start, $lt: range.end } }).select('assignee status dueDate completedAt').limit(5000).lean(),
-  ]);
+  if (!canMonitorAllTasks(req.user)) userFilter._id = { $in: (await allDescendantIds(req.user._id)).map((id) => new mongoose.Types.ObjectId(id)) };
   const now = new Date();
-  const entries = users.map((user) => ({
-    user: { _id: user._id, name: user.name, role: user.role },
-    assigned: 0,
-    completed: 0,
-    onTime: 0,
-    delayed: 0,
-  }));
-  const entriesByUserId = new Map(entries.map((entry) => [userId(entry.user), entry]));
-
-  tasks.forEach((task) => {
-    const entry = entriesByUserId.get(userId(task.assignee));
-    if (!entry) return;
-    entry.assigned += 1;
-    if (task.status === 'Done') {
-      entry.completed += 1;
-      if (task.dueDate && task.completedAt) {
-        if (task.completedAt <= task.dueDate) entry.onTime += 1;
-        else entry.delayed += 1;
-      }
-    } else if (task.dueDate && task.dueDate < now) {
-      entry.delayed += 1;
-    }
-  });
-
-  const data = entries
-    .sort((a, b) => b.onTime - a.onTime || b.completed - a.completed || a.delayed - b.delayed || a.user.name.localeCompare(b.user.name))
-    .map((entry, index) => ({ rank: index + 1, ...entry }));
-
-  return res.json({ data, meta: { month: range.month, level } });
+  const [result] = await User.aggregate([
+    { $match: userFilter },
+    { $lookup: { from: Task.collection.name, let: { person: '$_id' }, pipeline: [
+      { $match: { archivedAt: null, createdAt: { $gte: range.start, $lt: range.end }, $expr: { $eq: ['$assignee', '$$person'] } } },
+      { $group: {
+      _id: null,
+      assigned: { $sum: 1 },
+      completed: { $sum: { $cond: [{ $eq: ['$status', 'Done'] }, 1, 0] } },
+      onTime: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'Done'] }, { $ne: [{ $ifNull: ['$dueDate', null] }, null] }, { $ne: [{ $ifNull: ['$completedAt', null] }, null] }, { $lte: ['$completedAt', '$dueDate'] }] }, 1, 0] } },
+      delayed: { $sum: { $cond: [{ $and: [{ $ne: [{ $ifNull: ['$dueDate', null] }, null] }, { $or: [{ $and: [{ $eq: ['$status', 'Done'] }, { $ne: [{ $ifNull: ['$completedAt', null] }, null] }, { $gt: ['$completedAt', '$dueDate'] }] }, { $and: [{ $ne: ['$status', 'Done'] }, { $lt: ['$dueDate', now] }] }] }] }, 1, 0] } },
+      } },
+    ], as: 'taskTotals' } },
+    { $set: {
+      assigned: { $ifNull: [{ $first: '$taskTotals.assigned' }, 0] },
+      completed: { $ifNull: [{ $first: '$taskTotals.completed' }, 0] },
+      onTime: { $ifNull: [{ $first: '$taskTotals.onTime' }, 0] },
+      delayed: { $ifNull: [{ $first: '$taskTotals.delayed' }, 0] },
+    } },
+    { $sort: { onTime: -1, completed: -1, delayed: 1, name: 1, _id: 1 } },
+    { $facet: {
+      data: [{ $skip: (page - 1) * limit }, { $limit: limit }, { $project: { _id: 1, name: 1, role: 1, assigned: 1, completed: 1, onTime: 1, delayed: 1 } }],
+      total: [{ $count: 'count' }],
+    } },
+  ]);
+  const data = (result?.data || []).map(({ _id, name, role, ...counts }, index) => ({ rank: (page - 1) * limit + index + 1, user: { _id, name, role }, ...counts }));
+  return res.json({ data, meta: { month: range.month, level, page, limit, total: result?.total?.[0]?.count || 0 } });
 }
 
 export async function getTask(req, res) {
@@ -671,6 +671,7 @@ export async function createTask(req, res) {
   if (!assignee) {
     return res.status(400).json({ error: { message: project ? 'Select an active project owner or collaborator' : 'Select an active user from your team' } });
   }
+  if (project && userId(assignee) === userId(req.user)) return res.status(400).json({ error: { message: 'The task creator cannot be the assignee' } });
 
   const collaborators = project ? await projectTaskPeople(project, req.body.collaborators) : await findCollaborators(req.user, req.body.collaborators, assignee._id);
   if (collaborators === null) {
@@ -785,9 +786,13 @@ export async function updateTask(req, res) {
   }
 
   if (req.body.assignee !== undefined) {
-    if (!canAssignTasks(req.user)) {
+    if (!canAssignTasks(req.user) && !(task.project && userId(task.createdBy) === userId(req.user))) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
+    if (![task.assignee, task.createdBy, task.accountableOwner].some((person) => userId(person) === userId(req.user))) {
+      return res.status(403).json({ error: { message: 'Only the assignee, creator or accountable owner can reassign this task' } });
+    }
+    if (task.project && userId(req.body.assignee) === userId(task.createdBy)) return res.status(400).json({ error: { message: 'The task creator cannot be the assignee' } });
 
     if (userId(task.assignee) !== String(req.body.assignee)) {
       const projectAssignees = targetProject ? await projectTaskPeople(targetProject, [req.body.assignee]) : null;
@@ -859,6 +864,9 @@ export async function submitTaskForReview(req, res) {
   if (!canSubmitTaskForReview(req.user, task)) {
     return res.status(403).json({ error: { message: 'Only the assigned user can submit work for task-owner approval' } });
   }
+  if (task.project && userId(task.createdBy) === userId(task.assignee)) {
+    return res.status(409).json({ error: { message: 'Reassign this task before submitting it for review' } });
+  }
 
   const description = String(req.body.description || '').trim();
   if (!description) return res.status(400).json({ error: { message: 'Add a submission description' } });
@@ -888,7 +896,7 @@ export async function rejectTask(req, res) {
   const task = await findReviewableTask(req.user, req.params.id);
   if (!task) return res.status(404).json({ error: { message: 'Task not found' } });
   if (task.status !== 'Review') return res.status(409).json({ error: { message: 'Only tasks in review can be rejected' } });
-  if (!(await canApproveTask(req.user, task))) return res.status(403).json({ error: { message: 'Only the task creator, or the accountable owner for tasks without a project, can reject this task' } });
+  if (!canRejectTask(req.user, task)) return res.status(403).json({ error: { message: 'Only the task creator, or the accountable owner for tasks without a project, can reject this task' } });
   const comment = String(req.body.comment || '').trim();
   if (!comment) return res.status(400).json({ error: { message: 'A rejection comment is required' } });
   const submission = latestPendingSubmission(task);
@@ -971,6 +979,7 @@ export async function delegateTask(req, res) {
   const projectAssignees = project ? await projectTaskPeople(project, [req.body.assignee]) : null;
   const assignee = project ? (projectAssignees?.length ? { _id: projectAssignees[0] } : null) : await findAssignee(req.user, req.body.assignee);
   if (!assignee) return res.status(400).json({ error: { message: 'Select an active user from your team' } });
+  if (project && userId(assignee) === userId(req.user)) return res.status(400).json({ error: { message: 'The task creator cannot be the assignee' } });
   const collaborators = project ? await projectTaskPeople(project, req.body.collaborators) : await findCollaborators(req.user, req.body.collaborators, assignee._id);
   if (collaborators === null) return res.status(400).json({ error: { message: 'Select active collaborators from your team' } });
 
@@ -1018,32 +1027,32 @@ export async function deleteTask(req, res) {
     return res.status(404).json({ error: { message: 'Task not found' } });
   }
   const isTaskOwner = userId(task.createdBy) === userId(req.user);
-  if (!canManageAllTasks(req.user) && !isTaskOwner) {
+  if (canMonitorAllTasks(req.user) || !isTaskOwner) {
     return res.status(403).json({ error: { message: 'Only the task owner can delete this task' } });
   }
   task.archivedAt = new Date();
   task.archivedBy = req.user._id;
   task.archiveReason = String(req.body?.reason || '').trim();
-  addActivity(task, 'archived', req.user._id, isTaskOwner ? 'Task archived by owner' : 'Task archived by administrator');
+  addActivity(task, 'archived', req.user._id, 'Task archived by owner');
   await task.save();
   await recordAudit('task', task._id, 'archived', req.user._id, task.archiveReason || 'Task archived');
   return res.json({ data: { id: req.params.id, archivedAt: task.archivedAt } });
 }
 
 export async function listArchivedTasks(req, res) {
-  if (!canMonitorAllTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
-  const tasks = await Task.find({ archivedAt: { $ne: null } }).setOptions({ withArchived: true }).sort({ archivedAt: -1 }).limit(100);
+  const filter = { archivedAt: { $ne: null }, ...(canMonitorAllTasks(req.user) ? {} : { createdBy: req.user._id }) };
+  const tasks = await Task.find(filter).setOptions({ withArchived: true }).sort({ archivedAt: -1 }).limit(100);
   return res.json({ data: await Promise.all(tasks.map(taskData)) });
 }
 
 export async function restoreTask(req, res) {
-  if (!canManageAllTasks(req.user)) return res.status(403).json({ error: { message: 'Forbidden' } });
-  const task = await Task.findOne({ _id: req.params.id, archivedAt: { $ne: null } }).setOptions({ withArchived: true });
+  if (canMonitorAllTasks(req.user)) return res.status(403).json({ error: { message: 'Administrators have read-only task access' } });
+  const task = await Task.findOne({ _id: req.params.id, createdBy: req.user._id, archivedAt: { $ne: null } }).setOptions({ withArchived: true });
   if (!task) return res.status(404).json({ error: { message: 'Archived task not found' } });
   task.archivedAt = undefined;
   task.archivedBy = undefined;
   task.archiveReason = undefined;
-  addActivity(task, 'restored', req.user._id, 'Task restored by administrator');
+  addActivity(task, 'restored', req.user._id, 'Task restored by creator');
   await task.save();
   await recordAudit('task', task._id, 'restored', req.user._id, 'Task restored');
   return res.json({ data: await taskData(task) });

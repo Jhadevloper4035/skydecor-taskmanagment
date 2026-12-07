@@ -14,6 +14,10 @@ if (missing.length) {
 if (isProduction && ['development-auth-secret-change-me', 'replace-with-a-long-production-secret'].includes(process.env.AUTH_SECRET)) {
   throw new Error('AUTH_SECRET must be changed before production deployment');
 }
+if (isProduction && process.env.AUTH_SECRET.length < 32) throw new Error('AUTH_SECRET must be at least 32 characters');
+if (process.env.SETUP_SECRET && (process.env.SETUP_SECRET.length < 32 || process.env.SETUP_SECRET === process.env.AUTH_SECRET)) {
+  throw new Error('SETUP_SECRET must be at least 32 characters and different from AUTH_SECRET');
+}
 
 if (smtpValues.length && smtpValues.length !== 4) {
   throw new Error('SMTP_HOST, SMTP_FROM, SMTP_USER, and SMTP_PASS must all be set to enable email notifications');
@@ -27,11 +31,13 @@ if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
 export const env = {
   appName: process.env.APP_NAME || 'Task Management API',
   authSecret: process.env.AUTH_SECRET,
+  setupSecret: process.env.SETUP_SECRET,
   corsOrigin: process.env.CORS_ORIGIN || '*',
   isProduction,
   mongoUri: process.env.MONGODB_URI,
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
+  clamav: { host: process.env.CLAMAV_HOST || '127.0.0.1', port: 3310 },
   webUrl: (process.env.APP_WEB_URL || 'http://localhost:5173').replace(/\/+$/, ''),
   email: {
     enabled: smtpValues.length === 4,

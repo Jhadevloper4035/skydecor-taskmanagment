@@ -1,8 +1,49 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
 import { env } from '../src/config/env.js';
-import { detectUploadType, uploadMultipartFiles } from '../src/services/upload.service.js';
+import { createAttachmentToken, detectUploadType, trustedAttachment, uploadMultipartFiles } from '../src/services/upload.service.js';
+import { scanUpload } from '../src/services/malware-scan.service.js';
+
+async function scanner(reply) {
+  const original = net.createConnection;
+  net.createConnection = () => {
+    const socket = new EventEmitter();
+    let writes = 0;
+    socket.setTimeout = () => {};
+    socket.destroy = () => {};
+    socket.write = () => { if (++writes === 4) process.nextTick(() => socket.emit('data', Buffer.from(reply))); };
+    process.nextTick(() => socket.emit('connect'));
+    return socket;
+  };
+  return async () => { net.createConnection = original; };
+}
+
+test('scanner rejects infected and unavailable files', async () => {
+  const close = await scanner('stream: Test FOUND\0');
+  try { await assert.rejects(scanUpload(Buffer.from('file')), { statusCode: 400 }); } finally { await close(); }
+  const previous = env.clamav.port;
+  env.clamav.port = 1;
+  try { await assert.rejects(scanUpload(Buffer.from('file')), { statusCode: 503 }); } finally { env.clamav.port = previous; }
+});
+
+test('CSV upload rejects formulas including quoted and multiline fields', () => {
+  for (const text of ['name,=1+1', 'name,"  +cmd"', 'name,"\n=cmd"', 'name,"x",@cmd']) {
+    assert.equal(detectUploadType({ originalname: 'test.csv', mimetype: 'text/csv', buffer: Buffer.from(text) }), null);
+  }
+  assert.equal(detectUploadType({ originalname: 'test.csv', mimetype: 'text/csv', buffer: Buffer.from('name,"hello, world"') })?.key, 'csv');
+});
+
+test('attachment tokens reject modified metadata', () => {
+  const file = { key: `${env.s3.uploadPrefix}/file.pdf`, checksum: 'checksum', originalName: 'file.pdf', contentType: 'application/pdf', size: 123 };
+  const signed = { ...file, attachmentToken: createAttachmentToken(file) };
+  assert.deepEqual(trustedAttachment(signed), file);
+  for (const change of [{ originalName: 'other.pdf' }, { contentType: 'text/html' }, { size: 999 }]) {
+    assert.equal(trustedAttachment({ ...signed, ...change }), null);
+  }
+});
 
 test('upload type detection rejects mismatched file content', () => {
   const type = detectUploadType({
@@ -16,6 +57,7 @@ test('upload type detection rejects mismatched file content', () => {
 });
 
 test('a failed batch deletes all attempted object keys', async () => {
+  const closeScanner = await scanner('stream: OK\0');
   const originalSend = S3Client.prototype.send;
   const originalBucket = env.s3.bucket;
   env.s3.bucket = 'test-bucket';
@@ -36,6 +78,7 @@ test('a failed batch deletes all attempted object keys', async () => {
     assert.equal(puts.length, 2);
     assert.deepEqual(deletes.map((command) => command.input.Key), puts.map((command) => command.input.Key));
   } finally {
+    await closeScanner();
     S3Client.prototype.send = originalSend;
     env.s3.bucket = originalBucket;
     for (const [key, value] of [['AWS_ACCESS_KEY_ID', credentials[0]], ['AWS_SECRET_ACCESS_KEY', credentials[1]]]) {

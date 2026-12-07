@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { AuthSession } from '../src/models/auth-session.model.js';
+import { AuthSessionFamily } from '../src/models/auth-session-family.model.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { BlockedToken } from '../src/models/blocked-token.model.js';
 import { PasswordResetOtp } from '../src/models/password-reset-otp.model.js';
@@ -18,11 +19,15 @@ const originals = {
   authFindOne: AuthSession.findOne,
   authFindOneAndUpdate: AuthSession.findOneAndUpdate,
   authUpdateMany: AuthSession.updateMany,
+  familyCreate: AuthSessionFamily.create,
+  familyFindOneAndUpdate: AuthSessionFamily.findOneAndUpdate,
+  familyExists: AuthSessionFamily.exists,
   blockedExists: BlockedToken.exists,
   blockedUpdateOne: BlockedToken.updateOne,
   rateFindOne: RateLimit.findOne,
   rateFindOneAndUpdate: RateLimit.findOneAndUpdate,
   userFindOne: User.findOne,
+  userFind: User.find,
   userFindById: User.findById,
   userUpdateOne: User.updateOne,
   otpFindOne: PasswordResetOtp.findOne,
@@ -37,11 +42,15 @@ afterEach(() => {
   AuthSession.findOne = originals.authFindOne;
   AuthSession.findOneAndUpdate = originals.authFindOneAndUpdate;
   AuthSession.updateMany = originals.authUpdateMany;
+  AuthSessionFamily.create = originals.familyCreate;
+  AuthSessionFamily.findOneAndUpdate = originals.familyFindOneAndUpdate;
+  AuthSessionFamily.exists = originals.familyExists;
   BlockedToken.exists = originals.blockedExists;
   BlockedToken.updateOne = originals.blockedUpdateOne;
   RateLimit.findOne = originals.rateFindOne;
   RateLimit.findOneAndUpdate = originals.rateFindOneAndUpdate;
   User.findOne = originals.userFindOne;
+  User.find = originals.userFind;
   User.findById = originals.userFindById;
   User.updateOne = originals.userUpdateOne;
   PasswordResetOtp.findOne = originals.otpFindOne;
@@ -122,6 +131,7 @@ test('refresh rotation revokes old session and blocks old access token id', asyn
   let atomicFilter;
   let atomicUpdate;
   const session = {
+    _id: 'legacy-session',
     user,
     accessTokenJti: oldAccess.accessTokenJti,
     expiresAt: new Date(Date.now() + 1000),
@@ -142,6 +152,7 @@ test('refresh rotation revokes old session and blocks old access token id', asyn
   BlockedToken.updateOne = async (filter) => {
     blockedJti = filter.jti;
   };
+  AuthSessionFamily.findOneAndUpdate = async () => ({ _id: 'legacy-session' });
 
   const rotated = await rotateSession('refresh-token', { get: () => 'test-agent', ip: '127.0.0.1' });
 
@@ -156,10 +167,11 @@ test('refresh rotation revokes old session and blocks old access token id', asyn
   assert.equal(createdSession.user, 'user-1');
 });
 
-test('refresh token reuse revokes active user sessions', async () => {
+test('refresh token reuse revokes only the affected session family', async () => {
   const user = { _id: 'user-1', id: 'user-1', role: 'admin', status: 'active' };
-  let revokeFilter;
+  let familyUpdate;
   const session = {
+    _id: 'session-1', familyId: 'family-1',
     user,
     expiresAt: new Date(Date.now() + 1000),
     revokedAt: new Date(),
@@ -167,21 +179,18 @@ test('refresh token reuse revokes active user sessions', async () => {
 
   AuthSession.findOneAndUpdate = () => ({ populate: async () => null });
   AuthSession.findOne = () => ({ populate: async () => session });
-  let versionUpdate;
-  User.updateOne = async (filter, update) => { versionUpdate = { filter, update }; return { modifiedCount: 1 }; };
-  AuthSession.updateMany = async (filter) => {
-    revokeFilter = filter;
-  };
+  AuthSessionFamily.findOneAndUpdate = async (filter, update) => { familyUpdate = { filter, update }; return {}; };
+  User.updateOne = async () => { throw new Error('other sessions must remain valid'); };
+  AuthSession.updateMany = async () => { throw new Error('other sessions must not be revoked'); };
 
   assert.equal(await rotateSession('used-refresh-token', { get: () => '', ip: '127.0.0.1' }), null);
-  assert.deepEqual(versionUpdate.filter, { _id: 'user-1', sessionVersion: null });
-  assert.ok(versionUpdate.update.$set.sessionVersion);
-  assert.deepEqual(revokeFilter, { user: 'user-1', sessionVersion: null, revokedAt: null });
+  assert.deepEqual(familyUpdate.filter, { _id: 'family-1' });
+  assert.ok(familyUpdate.update.$set.revokedAt instanceof Date);
 });
 
 test('concurrent token reuse invalidates a replacement created after session revocation', async () => {
   const user = { _id: 'user-1', id: 'user-1', role: 'sales', status: 'active', sessionVersion: 'original' };
-  const originalSession = { user: { ...user }, sessionVersion: 'original', accessTokenJti: 'old-jti' };
+  const originalSession = { _id: 'session-1', familyId: 'family-1', expiresAt: new Date(Date.now() + 60000), user: { ...user }, sessionVersion: 'original', accessTokenJti: 'old-jti' };
   let claimed = false;
   let allowCreate;
   let createStarted;
@@ -193,12 +202,14 @@ test('concurrent token reuse invalidates a replacement created after session rev
   AuthSession.create = async (value) => { createStarted(); await proceed; created = value; return value; };
   BlockedToken.updateOne = async () => ({});
   BlockedToken.exists = async () => false;
-  User.updateOne = async (filter, update) => {
-    assert.equal(filter.sessionVersion, 'original');
-    user.sessionVersion = update.$set.sessionVersion;
-    return { modifiedCount: 1 };
+  let familyRevoked = false;
+  AuthSessionFamily.findOneAndUpdate = async (_filter, update) => {
+    if (update.$set?.revokedAt) familyRevoked = true;
+    return { _id: 'family-1', ...(familyRevoked ? { revokedAt: new Date() } : {}) };
   };
-  AuthSession.updateMany = async (filter) => { assert.equal(filter.sessionVersion, 'original'); return {}; };
+  AuthSessionFamily.exists = async ({ _id }) => _id !== 'family-1' || !familyRevoked;
+  User.updateOne = async () => { throw new Error('other sessions must remain valid'); };
+  AuthSession.updateMany = async () => { throw new Error('other sessions must not be revoked'); };
   User.findById = () => ({ select: async () => user });
   const request = { get: () => '', ip: '127.0.0.1' };
   const first = rotateSession('same-refresh-token', request);
@@ -207,35 +218,49 @@ test('concurrent token reuse invalidates a replacement created after session rev
   allowCreate();
   const result = await first;
   assert.equal(created.sessionVersion, 'original');
-  assert.notEqual(user.sessionVersion, 'original');
+  assert.equal(user.sessionVersion, 'original');
   let error;
   await authenticate({ get: () => `Bearer ${result.accessToken}` }, {}, (value) => { error = value; });
   assert.equal(error?.statusCode, 401);
+  let otherDeviceError;
+  const otherDeviceToken = createAccessToken(user, { familyId: 'family-2' });
+  await authenticate({ get: () => `Bearer ${otherDeviceToken}` }, {}, (value) => { otherDeviceError = value; });
+  assert.equal(otherDeviceError, undefined);
   AuthSession.findOneAndUpdate = () => ({ populate: async () => ({ ...created, user: { ...user } }) });
   assert.equal(await rotateSession(result.refreshToken, request), null);
 });
 
-test('reusing a token from an already invalidated version does not revoke new sessions', async () => {
+test('reusing a legacy token revokes its own family without revoking new sessions', async () => {
   AuthSession.findOneAndUpdate = () => ({ populate: async () => null });
-  AuthSession.findOne = () => ({ populate: async () => ({ user: { _id: 'user-1' }, sessionVersion: 'old', revokedAt: new Date() }) });
-  User.updateOne = async () => ({ modifiedCount: 0 });
+  AuthSession.findOne = () => ({ populate: async () => ({ _id: 'legacy-1', user: { _id: 'user-1' }, sessionVersion: 'old', expiresAt: new Date(Date.now() + 60000), revokedAt: new Date() }) });
+  let familyId;
+  AuthSessionFamily.findOneAndUpdate = async (filter) => { familyId = filter._id; return {}; };
   let revoked = false;
   AuthSession.updateMany = async () => { revoked = true; };
   assert.equal(await rotateSession('old-token', { get: () => '', ip: '127.0.0.1' }), null);
+  assert.equal(familyId, 'legacy-1');
   assert.equal(revoked, false);
 });
 
+test('login rejects a missing request body', async () => {
+  const response = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+  await login({ ip: '127.0.0.1' }, response);
+  assert.equal(response.statusCode, 400);
+});
+
 test('login accepts mobile number as user id', async () => {
+  AuthSessionFamily.create = async () => ({});
   let lookup;
   let lastLoginUpdate;
   AuthSession.create = async () => ({});
   User.updateOne = async (filter, update) => {
     lastLoginUpdate = { filter, update };
   };
-  User.findOne = (filter) => {
+  User.find = (filter) => {
     lookup = filter;
     return {
-      select: async () => ({
+      select() { return this; },
+      limit: async () => [{
         _id: 'user-1',
         id: 'user-1',
         name: 'Admin',
@@ -243,7 +268,7 @@ test('login accepts mobile number as user id', async () => {
         role: 'admin',
         status: 'active',
         passwordHash: await hashPassword('secret-password'),
-      }),
+      }],
     };
   };
 
@@ -267,10 +292,18 @@ test('login accepts mobile number as user id', async () => {
     response,
   );
 
-  assert.deepEqual(lookup, { $or: [{ email: '98765 43210' }, { phone: '98765 43210' }, { phone: '9876543210' }] });
+  assert.ok(lookup.phone.test('98765 43210'));
+  assert.ok(lookup.phone.test('9876543210'));
   assert.deepEqual(lastLoginUpdate.filter, { _id: 'user-1' });
   assert.ok(lastLoginUpdate.update.$set.lastLoginAt instanceof Date);
   assert.ok(response.body.data.accessToken);
+});
+
+test('phone login rejects ambiguous formatted duplicates', async () => {
+  User.find = () => ({ select() { return this; }, limit: async () => [{ _id: 'first' }, { _id: 'second' }] });
+  const response = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+  await login({ body: { identifier: '98765 43210', password: 'secret' }, ip: '127.0.0.1' }, response);
+  assert.equal(response.statusCode, 401);
 });
 
 test('password reset consumes the OTP, updates the hash, and revokes sessions', async () => {

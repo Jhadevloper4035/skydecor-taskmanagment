@@ -40,7 +40,8 @@ function response() {
   return { statusCode: 200, set() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
 }
 
-const validBody = () => ({ setupSecret: env.authSecret, name: 'First User', email: 'admin@example.com', phone: '1234567890', password: 'secure-password' });
+env.setupSecret = 'test-setup-secret-distinct-from-auth-secret';
+const validBody = () => ({ setupSecret: env.setupSecret, name: 'First User', email: 'admin@example.com', phone: '1234567890', password: 'secure-password' });
 
 test('setup availability depends on whether an admin exists', async () => {
   let filter;
@@ -53,6 +54,21 @@ test('setup availability depends on whether an admin exists', async () => {
   const available = response();
   await setupStatus({}, available);
   assert.equal(available.body.available, true);
+});
+
+test('setup stays unavailable when no separate setup secret is configured', async () => {
+  const secret = env.setupSecret;
+  env.setupSecret = undefined;
+  try {
+    const status = response();
+    await setupStatus({}, status);
+    assert.equal(status.body.available, false);
+    const setup = response();
+    await setupAdmin({ body: { ...validBody(), setupSecret: env.authSecret } }, setup);
+    assert.equal(setup.statusCode, 403);
+  } finally {
+    env.setupSecret = secret;
+  }
 });
 
 test('setup rejects wrong secrets and an existing admin', async () => {

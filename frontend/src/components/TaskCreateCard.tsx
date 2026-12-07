@@ -88,6 +88,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const [currentProjectName, setCurrentProjectName] = useState('')
   const [milestones, setMilestones] = useState<TaskMilestone[]>([])
   const [taskOwnerIds, setTaskOwnerIds] = useState<string[]>([])
+  const [taskCreatorId, setTaskCreatorId] = useState('')
   const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -103,6 +104,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const assigneeLabel = user?.role === 'director' ? 'manager' : user?.role === 'manager' ? 'team lead' : user?.role === 'team-lead' ? 'team member' : 'assignee'
   const uploading = pendingUploads > 0
   const canEditExistingTask = !taskId || user?.role === 'admin' || taskOwnerIds.includes(user?._id || '')
+  const canReassign = canAssignGeneral || Boolean(taskId && form.project && taskCreatorId === user?._id)
 
   const updatePendingUploads = (change: number) => {
     pendingUploadsRef.current = Math.max(0, pendingUploadsRef.current + change)
@@ -136,6 +138,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
           const task = taskRes.data
           setCurrentProjectName(typeof task.project === 'object' ? task.project.name : '')
           setTaskOwnerIds([task.createdBy, task.accountableOwner].map((person) => typeof person === 'object' ? person._id : person).filter(Boolean) as string[])
+          setTaskCreatorId(typeof task.createdBy === 'object' ? task.createdBy._id : task.createdBy || '')
           setForm({
             title: task.title || '',
             description: task.description || '',
@@ -188,7 +191,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
       setError('Attachment upload failed. Please upload the file again before saving the task.')
       return
     }
-    if ((!taskId || canAssignGeneral) && !form.assignee) {
+    if ((!taskId || canReassign) && !form.assignee) {
       setError('Please select an assignee')
       return
     }
@@ -207,11 +210,9 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
         ...(!taskId ? { project: form.project } : {}),
         ...(!taskId || canAssignGeneral ? { milestone: form.milestone, collaborators: form.collaborators, accessUsers: form.accessUsers } : {}),
         attachments: form.attachments,
-        ...(taskId
-          ? { status: form.status }
-          : { priority: form.priority, dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : '' }),
+        ...(!taskId ? { priority: form.priority, dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : '' } : {}),
       }
-      const body = JSON.stringify(!taskId || canAssignGeneral ? { ...taskFields, assignee: form.assignee } : taskFields)
+      const body = JSON.stringify(!taskId || canReassign ? { ...taskFields, assignee: form.assignee } : taskFields)
       if (!taskId && createRequestRef.current?.body !== body) {
         const bytes = crypto.getRandomValues(new Uint8Array(16))
         createRequestRef.current = { body, key: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('') }
@@ -241,7 +242,8 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const selectedProject = projects.find((project) => project._id === form.project)
   const projectMembers = selectedProject ? [selectedProject.owner, ...(selectedProject.members || [])].filter((person): person is ProjectPerson => Boolean(person && person.status === 'active' && !['admin', 'superadmin'].includes(person.role))) : []
   const projectViewers = (selectedProject?.viewers || []).filter((person) => person.status === 'active' && !['admin', 'superadmin'].includes(person.role))
-  const assigneeOptions: AssigneeOption[] = (selectedProject ? projectMembers : users).map((user) => ({
+  const creatorId = taskId ? taskCreatorId : user?._id
+  const assigneeOptions: AssigneeOption[] = (selectedProject ? projectMembers.filter((person) => person._id !== creatorId) : users).map((user) => ({
     value: user._id,
     label: `${user.name} (${user.email}) - ${user.role}`,
   }))
@@ -286,7 +288,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 placeholder="e.g. Share Design Master catalogue with dealer"
               />
             </Form.Group>
-            {canAssign && (!taskId || canAssignGeneral) && (
+            {canAssign && (!taskId || canReassign) && (
               <Form.Group as={Col} lg={6}>
                 <Form.Label className="fs-14 mb-1">Assign to</Form.Label>
                 <ReactSelect<AssigneeOption>

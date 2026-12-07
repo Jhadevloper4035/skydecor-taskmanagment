@@ -884,8 +884,8 @@ const TODO = () => {
                   </td>
                   <td>
                     <div className="d-flex justify-content-center gap-2 flex-wrap">
-                      <Button size="sm" variant="success" onClick={() => approveTask(todo)} disabled={reviewSavingId === todo._id}>{reviewSavingId === todo._id ? 'Saving...' : 'Approve'}</Button>
-                      <Button size="sm" variant="outline-danger" onClick={() => { setDeclineTarget(todo); setDeclineComment('') }} disabled={reviewSavingId === todo._id}>Decline</Button>
+                      <Button size="sm" variant="success" onClick={() => approveTask(todo)} disabled={reviewSavingId === todo._id || personId(todo.assignee) === user?._id || personId(todo.submittedForReviewBy) === user?._id}>{reviewSavingId === todo._id ? 'Saving...' : 'Approve'}</Button>
+                      <Button size="sm" variant="outline-danger" onClick={() => { setDeclineTarget(todo); setDeclineComment('') }} disabled={reviewSavingId === todo._id || personId(todo.assignee) === user?._id}>Decline</Button>
                       <Link to={`/tasks/${todo._id}`} className="btn btn-sm btn-outline-primary">View task</Link>
                     </div>
                   </td>

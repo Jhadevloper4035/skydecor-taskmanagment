@@ -2,15 +2,20 @@
 
 Small Express + Mongoose API for task management.
 
+MongoDB must run as a replica set (including a single-node replica set for development). Sensitive user changes and their audit records use transactions, so they fail safely on a standalone server.
+
 ## Run Locally
 
 ```sh
 npm install
+NODE_ENV=development node scripts/migrate-phone-numbers.js
+NODE_ENV=development node scripts/migrate-phone-numbers.js --apply --confirm-app-stopped
 npm run db:seed
 npm run dev
 ```
 
 The seed creates default roles, Skydecor users, and laminate task records in MongoDB Atlas.
+Run the migration only after its check reports no invalid or duplicate numbers and all application writers are stopped. Do not use the development commands against production.
 Set `SEED_USER_PASSWORD` in `backend/.env.development` before running seed data.
 
 `GET /api/tasks` accepts an optional `priority` filter (`Critical`, `High`, `Medium`, or `Low`). Combine it with `assignedTo=me` to list the signed-in user's tasks at that priority. Normal task visibility rules and result limits still apply.
@@ -117,3 +122,12 @@ curl http://localhost:4000/health
 ```
 
 The health route returns `200` when MongoDB is connected and `503` when the API is alive but the database is unavailable.
+# Phone number audit
+
+Before enforcing unique normalized phone numbers, run `NODE_ENV=production node scripts/audit-phone-duplicates.js` from `backend` against the intended database. This read-only command reports user IDs with invalid or duplicate normalized numbers; it does not print the phone numbers or modify records. Resolve the reported records and take and verify a production backup before any separately approved migration and unique index creation. Phone login rejects ambiguous matches in the meantime.
+
+Phone creation and changes require the unique phone index and canonical numeric phone records. Before enabling them on an existing database, stop every application writer, take and verify a production backup, and obtain explicit approval for production migration. Run `NODE_ENV=production node scripts/migrate-phone-numbers.js` from `backend` to check for invalid or duplicate user IDs. Resolve every conflict, rerun the check, then run `NODE_ENV=production node scripts/migrate-phone-numbers.js --apply --confirm-app-stopped` only after approval. The script normalizes phone numbers and creates unique email and phone indexes; restart the application after it completes. Use `NODE_ENV=development` for the development database. Do not run migrations automatically during deployment.
+
+To resolve invalid or duplicate records during the approved maintenance window, create a private JSON file mapping affected user IDs to their corrected phone numbers, for example `{"user-id":"+91 98765 43210"}`. Keep it outside Git. Add `--resolutions /path/to/private-file.json` to both the check and apply commands. The check must report no conflicts before applying.
+
+Normalization removes formatting and a leading `+`; it does not infer a country code. A local number and the same number with a country code are treated as different numbers.

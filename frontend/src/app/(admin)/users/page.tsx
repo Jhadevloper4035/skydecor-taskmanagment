@@ -495,11 +495,11 @@ const UsersPage = () => {
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Email</Form.Label>
-              <Form.Control required type="email" value={editForm.email} onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} />
+              <Form.Control required type="email" disabled={!isAdmin} value={editForm.email} onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} />
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Mobile Number</Form.Label>
-              <Form.Control required type="tel" inputMode="tel" value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="10-digit mobile number" />
+              <Form.Control required type="tel" inputMode="tel" disabled={!isAdmin} value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="10-digit mobile number" />
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Designation</Form.Label>

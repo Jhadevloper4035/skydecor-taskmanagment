@@ -53,7 +53,7 @@ test('salespeople only list their assigned todos', async () => {
   assert.deepEqual(query, { assignedTo: 'sales-1' });
 });
 
-test('admin can assign todo to any active user', async () => {
+test('admin cannot assign a personal todo to another user', async () => {
   const adminId = new mongoose.Types.ObjectId();
   const assigneeId = new mongoose.Types.ObjectId();
   let saved;
@@ -79,15 +79,23 @@ test('admin can assign todo to any active user', async () => {
       response,
     );
 
-    assert.equal(response.statusCode, 201);
-    assert.deepEqual(userQuery, { _id: assigneeId, status: 'active' });
-    assert.equal(saved.title, 'Call client');
-    assert.equal(String(saved.assignedTo), String(assigneeId));
-    assert.equal(String(saved.createdBy), String(adminId));
+    assert.equal(response.statusCode, 403);
+    assert.equal(userQuery, undefined);
+    assert.equal(saved, undefined);
   } finally {
     Todo.prototype.save = originalSave;
     Todo.prototype.populate = originalPopulate;
   }
+});
+
+test('admin personal todo queries are limited to the admin', async () => {
+  let query;
+  Todo.find = (filter) => {
+    query = filter;
+    return { populate() { return this; }, sort() { return this; }, limit: async () => [] };
+  };
+  await listTodos({ user: { _id: 'admin-1', role: 'admin' } }, res());
+  assert.deepEqual(query, { assignedTo: 'admin-1' });
 });
 
 test('todo creation saves only trusted uploaded attachments', async () => {
@@ -98,8 +106,8 @@ test('todo creation saves only trusted uploaded attachments', async () => {
     originalName: 'brief.pdf',
     size: 12,
     checksum: 'checksum',
-    attachmentToken: createAttachmentToken({ key: 'uploads/document/2026-11/brief.pdf', checksum: 'checksum' }),
   };
+  attachment.attachmentToken = createAttachmentToken(attachment);
   let saved;
   User.findOne = async () => ({ _id: adminId, status: 'active' });
   const originalSave = Todo.prototype.save;

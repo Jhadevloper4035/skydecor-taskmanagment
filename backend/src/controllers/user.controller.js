@@ -210,7 +210,7 @@ export async function createUser(req, res) {
   try {
     user = await User.create({ ...userData, passwordHash: await hashPassword(randomBytes(32).toString('hex')) });
   } catch (error) {
-    if (role === 'admin' && error.code === 11000) return res.status(409).json({ error: { message: 'An admin already exists or this email is already in use' } });
+    if (role === 'admin' && error.code === 11000) return res.status(409).json({ error: { message: 'An admin already exists or this email or mobile number is already in use' } });
     throw error;
   }
 
@@ -391,6 +391,14 @@ export async function updateUser(req, res) {
     return res.status(404).json({ error: { message: 'User not found' } });
   }
   if (currentUser.role === 'superadmin') return res.status(403).json({ error: { message: 'Superadmin accounts cannot be changed here' } });
+  const emailChanged = update.email !== undefined && String(update.email).trim().toLowerCase() !== String(currentUser.email).trim().toLowerCase();
+  const phoneChanged = update.phone !== undefined && String(update.phone).trim() !== String(currentUser.phone || '').trim();
+  const roleChanged = update.role !== undefined && update.role !== currentUser.role;
+  if ((emailChanged || phoneChanged) && req.user?.role !== 'admin') {
+    return res.status(403).json({ error: { message: 'Only administrators can change login details' } });
+  }
+  if (!emailChanged) delete update.email;
+  if (!phoneChanged) delete update.phone;
   const currentScopeError = await managerScopeError(
     req.user,
     currentUser.role,
@@ -484,25 +492,35 @@ export async function updateUser(req, res) {
   }
 
   const lockingAccount = update.status !== undefined && update.status !== 'active' && currentUser.status !== update.status;
-  if (lockingAccount) update.sessionVersion = randomUUID();
+  const departmentChanged = update.department !== undefined && String(currentUser.department || '') !== String(update.department || '');
+  if (!roleChanged) delete update.role;
+  if (lockingAccount || emailChanged || phoneChanged) update.sessionVersion = randomUUID();
 
-  const user = await User.findByIdAndUpdate(req.params.id, update, {
-    returnDocument: 'after',
-    runValidators: true,
-  });
-
-  if (!user) {
-    return res.status(404).json({ error: { message: 'User not found' } });
-  }
-
-  if (lockingAccount) {
-    await revokeAllSessions(user._id);
-    await PasswordResetOtp.deleteMany({ user: user._id });
-    await recordAudit('user', user._id, 'account-locked', req.user._id, 'Account access disabled');
-  }
-
-  if (update.department !== undefined && String(currentUser.department || '') !== String(update.department || '')) {
-    await recordAudit('user', user._id, 'department-changed', req.user._id, 'User department assignment changed');
+  const updateWithAudit = async (session) => {
+    if (lockingAccount) await recordAudit('user', currentUser._id, 'account-locked', req.user._id, 'Account access disabled', session);
+    if (emailChanged || phoneChanged) await recordAudit('user', currentUser._id, 'login-details-changed', req.user._id, 'User login details changed', session);
+    if (roleChanged) await recordAudit('user', currentUser._id, 'role-changed', req.user._id, 'User role changed', session);
+    if (departmentChanged) await recordAudit('user', currentUser._id, 'department-changed', req.user._id, 'User department assignment changed', session);
+    const user = await User.findByIdAndUpdate(req.params.id, update, {
+      returnDocument: 'after',
+      runValidators: true,
+      ...(session ? { session } : {}),
+    });
+    if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+    if (lockingAccount || emailChanged || phoneChanged) {
+      await revokeAllSessions(user._id, session);
+      await PasswordResetOtp.deleteMany({ user: user._id }, session ? { session } : {});
+    }
+    return user;
+  };
+  let user;
+  try {
+    user = lockingAccount || emailChanged || phoneChanged || roleChanged || departmentChanged
+      ? await mongoose.connection.transaction(updateWithAudit)
+      : await updateWithAudit();
+  } catch (error) {
+    if (error.statusCode === 404) return res.status(404).json({ error: { message: 'User not found' } });
+    throw error;
   }
 
   return res.json({ data: user });

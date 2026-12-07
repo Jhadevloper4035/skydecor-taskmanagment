@@ -13,6 +13,8 @@ Use exactly two ignored environment files for API settings. `VITE_*` values are 
 
 Required values include Atlas MongoDB, S3, `AUTH_SECRET`, `CORS_ORIGIN`, `VITE_API_BASE_URL`, and `SEED_USER_PASSWORD` when running seed data.
 
+Uploads require ClamAV. Docker Compose starts a private ClamAV service with a persistent signature database; its initial signature download can take time. Uploads fail closed until scanning is available. When running the backend directly, run a trusted local clamd on port 3310 or set `CLAMAV_HOST` to a trusted private host. The scanner checks new uploads; existing stored attachments are not scanned retroactively. CSV uploads reject cells that could be interpreted as formulas.
+
 ## Run Locally
 
 ```sh
@@ -35,7 +37,7 @@ Production uses MongoDB Atlas and S3. Do not add a local MongoDB service to Dock
 
 ## Seed Data
 
-Visit `/auth/setup-admin` and enter the production `AUTH_SECRET` to create or recover the admin when no admin account exists. Other users do not block recovery. Setup is rate-limited and a database uniqueness constraint prevents concurrent creation of multiple admins. Existing `setup_locks` records are no longer used. Protect `AUTH_SECRET` carefully: anyone with it can create an admin if no admin exists. Never send the secret over HTTP.
+To enable admin setup, configure a separate `SETUP_SECRET` of at least 32 characters in the backend environment (or the GitHub secret used for deployment). Visit `/auth/setup-admin` with that secret when no admin exists. Setup is unavailable without it. Keep it private and use HTTPS. `AUTH_SECRET` must also be at least 32 characters in production and must differ from `SETUP_SECRET`.
 
 Existing installations with a legacy superadmin must migrate that account. The migration keeps an existing admin and deactivates the legacy account without deleting its history; if there is no admin, it promotes the existing active superadmin instead. It refuses to guess if there are multiple accounts. After taking a verified production database backup and deploying the new backend, find the backend container with `docker ps`, then run a dry run and inspect the result:
 

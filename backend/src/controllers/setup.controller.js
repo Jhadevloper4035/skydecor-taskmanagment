@@ -5,18 +5,18 @@ import { hashPassword } from '../services/password.service.js';
 
 export async function setupStatus(req, res) {
   res.set('Cache-Control', 'no-store');
-  return res.json({ available: !(await User.exists({ role: 'admin' })) });
+  return res.json({ available: Boolean(env.setupSecret) && !(await User.exists({ role: 'admin' })) });
 }
 
 export async function setupAdmin(req, res) {
   res.set('Cache-Control', 'no-store');
   const { setupSecret, name, email, phone, password } = req.body || {};
-  if (typeof setupSecret !== 'string' || setupSecret.length > 1024) {
+  if (!env.setupSecret || typeof setupSecret !== 'string' || setupSecret.length > 1024) {
     return res.status(403).json({ error: { message: 'Setup unavailable or invalid setup secret' } });
   }
 
   const supplied = createHash('sha256').update(setupSecret).digest();
-  const expected = createHash('sha256').update(env.authSecret).digest();
+  const expected = createHash('sha256').update(env.setupSecret).digest();
   if (!timingSafeEqual(supplied, expected) || await User.exists({ role: 'admin' })) {
     return res.status(403).json({ error: { message: 'Setup unavailable or invalid setup secret' } });
   }
@@ -33,7 +33,7 @@ export async function setupAdmin(req, res) {
   try {
     await User.create({ name: name.trim(), email: email.trim().toLowerCase(), phone: phone.trim(), passwordHash: await hashPassword(password), role: 'admin', status: 'active' });
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ error: { message: 'An admin already exists or this email is already in use' } });
+    if (error.code === 11000) return res.status(409).json({ error: { message: 'An admin already exists or this email or mobile number is already in use' } });
     throw error;
   }
   return res.status(201).json({ message: 'Admin created' });

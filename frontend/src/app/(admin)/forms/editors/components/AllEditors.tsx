@@ -1,9 +1,4 @@
 import ComponentContainerCard from '@/components/ComponentContainerCard'
-import ReactQuill from 'react-quill-new'
-
-// styles
-import 'react-quill-new/dist/quill.snow.css'
-import 'react-quill-new/dist/quill.bubble.css'
 
 let valueBubble = ''
 let valueSnow = ''
@@ -19,19 +14,6 @@ valueSnow = valueBubble = `<h3><span class="ql-size-large">Hello World!</span></
 <p>End of simple area</p>`
 
 const SnowEditor = () => {
-  const modules = {
-    toolbar: [
-      [{ font: [] }, { size: [] }],
-      ['bold', 'italic', 'underline', 'strike'],
-      [{ color: [] }, { background: [] }],
-      [{ script: 'super' }, { script: 'sub' }],
-      [{ header: [false, 1, 2, 3, 4, 5, 6] }, 'blockquote', 'code-block'],
-      [{ list: 'ordered' }, { list: 'bullet' }, { indent: '-1' }, { indent: '+1' }],
-      ['direction', { align: [] }],
-      ['link', 'image', 'video'],
-      ['clean'],
-    ],
-  }
   return (
     <ComponentContainerCard
       id="quill-snow-editor"
@@ -41,7 +23,7 @@ const SnowEditor = () => {
           Use <code>snow-editor</code> id to set snow editor.
         </>
       }>
-      <ReactQuill id="snow-editor" modules={modules} defaultValue={valueSnow} theme="snow" />
+      <textarea id="snow-editor" className="form-control" aria-label="Editor" defaultValue={valueSnow} />
     </ComponentContainerCard>
   )
 }
@@ -57,7 +39,7 @@ const BubbleEditor = () => {
         </>
       }>
       <div id="snow-editor" style={{ height: 300 }}>
-        <ReactQuill id="bubble-editor" defaultValue={valueBubble} theme="bubble" style={{ height: 300 }} />
+        <textarea id="bubble-editor" className="form-control" aria-label="Editor" defaultValue={valueBubble} style={{ height: 300 }} />
       </div>
     </ComponentContainerCard>
   )

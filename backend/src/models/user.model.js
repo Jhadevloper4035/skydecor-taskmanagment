@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { normalizePhone, requireUniquePhones } from '../services/phone.service.js';
 
 export const DEFAULT_USER_ROLES = ['admin', 'manager', 'team-lead', 'director', 'sales', 'procurement', 'manufacturing', 'production', 'digital', 'audit'];
 export const USER_ROLES = DEFAULT_USER_ROLES;
@@ -40,7 +41,8 @@ const userSchema = new mongoose.Schema(
     phone: {
       type: String,
       required: true,
-      trim: true,
+      set: normalizePhone,
+      match: [/^\d{6,20}$/, 'Enter a valid mobile number'],
     },
     whatsappNumber: {
       type: String,
@@ -126,6 +128,7 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    autoIndex: false,
     toJSON: {
       transform(doc, ret) {
         delete ret.passwordHash;
@@ -137,5 +140,17 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ reportingTo: 1, status: 1 });
+userSchema.index({ phone: 1 }, { unique: true });
+
+userSchema.pre('save', async function verifyPhoneConstraint() {
+  if (this.isNew || this.isModified('phone')) await requireUniquePhones(this.constructor.collection);
+});
+
+userSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], async function verifyUpdatedPhoneConstraint() {
+  const update = this.getUpdate() || {};
+  if (update.phone !== undefined || update.$set?.phone !== undefined || update.$setOnInsert?.phone !== undefined) {
+    await requireUniquePhones(this.model.collection);
+  }
+});
 
 export const User = mongoose.model('User', userSchema);

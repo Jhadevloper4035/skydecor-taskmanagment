@@ -16,9 +16,22 @@ jobs:
   build-and-test:
     name: Build and test
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start test MongoDB replica set
+        run: |
+          docker run -d --name task-test-mongodb -p 127.0.0.1:27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 40); do
+            if docker exec task-test-mongodb mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q '^1$'; then break; fi
+            sleep 1
+          done
+          docker exec task-test-mongodb mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
+          for attempt in $(seq 1 40); do
+            if docker exec task-test-mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q '^true$'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
       - uses: actions/setup-node@v4
         with:
@@ -31,9 +44,11 @@ jobs:
         env:
           NODE_ENV: test
           AUTH_SECRET: ci-test-secret-not-for-production
-          MONGODB_URI: mongodb://127.0.0.1:27017/ci-test
+          MONGODB_URI: mongodb://127.0.0.1:27017/ci-test?directConnection=true
+          TEST_MONGO_URI: mongodb://127.0.0.1:27017/codex_security_test?directConnection=true
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
           npm run check
           npm test
 
@@ -47,6 +62,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
           npm run test:auth
           npm run lint
           npm run build
@@ -127,6 +143,7 @@ jobs:
         env:
           APP_NAME: ${{ secrets.APP_NAME }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          SETUP_SECRET: ${{ secrets.SETUP_SECRET }}
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
           CORS_ORIGIN: ${{ secrets.CORS_ORIGIN }}
           APP_WEB_URL: ${{ secrets.APP_WEB_URL }}
@@ -148,6 +165,8 @@ jobs:
           const required = ['AUTH_SECRET', 'MONGODB_URI', 'CORS_ORIGIN', 'APP_WEB_URL', 'AWS_REGION', 'S3_BUCKET', 'VITE_API_BASE_URL'];
           const missing = required.filter((name) => !process.env[name]);
           if (missing.length) throw new Error(`Missing GitHub secrets: ${missing.join(', ')}`);
+          if (process.env.AUTH_SECRET.length < 32) throw new Error('AUTH_SECRET must be at least 32 characters');
+          if (process.env.SETUP_SECRET && (process.env.SETUP_SECRET.length < 32 || process.env.SETUP_SECRET === process.env.AUTH_SECRET)) throw new Error('SETUP_SECRET must be at least 32 characters and different from AUTH_SECRET');
 
           const isHttpsOrigin = (url) => url.protocol === 'https:' && !url.port && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname);
           const webUrl = new URL(process.env.APP_WEB_URL);
@@ -182,7 +201,7 @@ jobs:
           if (smtp.some((name) => process.env[name]) && smtp.some((name) => !process.env[name])) {
             throw new Error('Set SMTP_HOST, SMTP_USER, SMTP_PASS and SMTP_FROM together');
           }
-          const names = ['APP_NAME', ...required, 'AWS_DEFAULT_REGION', 'S3_UPLOAD_PREFIX', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', ...smtp, 'SMTP_PORT', 'SMTP_SECURE'];
+          const names = ['APP_NAME', 'SETUP_SECRET', ...required, 'AWS_DEFAULT_REGION', 'S3_UPLOAD_PREFIX', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', ...smtp, 'SMTP_PORT', 'SMTP_SECURE'];
           const values = { NODE_ENV: 'production', PORT: '4000', TRUST_PROXY: '1', DOMAIN: webUrl.hostname };
           for (const name of names) if (process.env[name]) values[name] = process.env[name];
           for (const [name, value] of Object.entries(values)) {

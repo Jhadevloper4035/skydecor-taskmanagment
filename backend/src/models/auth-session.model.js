@@ -20,6 +20,7 @@ const authSessionSchema = new mongoose.Schema(
       index: true,
     },
     sessionVersion: String,
+    familyId: String,
     userAgent: String,
     ipAddress: String,
     expiresAt: {
@@ -32,5 +33,7 @@ const authSessionSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+authSessionSchema.index({ user: 1, replacedBy: 1 });
 
 export const AuthSession = mongoose.models.AuthSession || mongoose.model('AuthSession', authSessionSchema);

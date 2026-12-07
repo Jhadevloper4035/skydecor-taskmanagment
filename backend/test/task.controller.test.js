@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { afterEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import { addTaskNote, createTask, delegateTask, deleteTask, getMyCompletionSummary, getProjectTaskSummary, getTask, listReviewQueue, listTaskAssignees, listTaskParticipants, listTaskLeaderboard, listTasks, rejectTask, submitTaskForReview, taskNoteRecipientIds, updateTask } from '../src/controllers/task.controller.js';
+import { addTaskNote, createTask, delegateTask, deleteTask, getMyCompletionSummary, getProjectTaskSummary, getTask, listArchivedTasks, listReviewQueue, listTaskAssignees, listTaskParticipants, listTaskLeaderboard, listTasks, rejectTask, restoreTask, submitTaskForReview, taskNoteRecipientIds, updateTask } from '../src/controllers/task.controller.js';
 import { AuditLog } from '../src/models/audit-log.model.js';
 import { Milestone } from '../src/models/milestone.model.js';
 import { Notification } from '../src/models/notification.model.js';
@@ -18,6 +18,7 @@ const originalTaskAggregate = Task.aggregate;
 const originalTaskFindOne = Task.findOne;
 const originalTaskExists = Task.exists;
 const originalUserFind = User.find;
+const originalUserAggregate = User.aggregate;
 const originalUserFindOne = User.findOne;
 const originalMilestoneFindOne = Milestone.findOne;
 const originalMilestoneDistinct = Milestone.distinct;
@@ -28,6 +29,26 @@ const originalNotificationInsertMany = Notification.insertMany;
 const originalConnectionReadyState = mongoose.connection.readyState;
 const auditCreate = async () => ({});
 AuditLog.create = auditCreate;
+
+test('archived tasks are visible and restorable only by their creator, with admin read-only monitoring', async () => {
+  let filter;
+  Task.find = (query) => { filter = query; return { setOptions() { return this; }, sort() { return this; }, limit: async () => [] }; };
+  await listArchivedTasks({ user: { _id: 'creator-1', role: 'sales' } }, res());
+  assert.equal(filter.createdBy, 'creator-1');
+  await listArchivedTasks({ user: { _id: 'admin-1', role: 'admin' } }, res());
+  assert.equal(filter.createdBy, undefined);
+  let restoreFilter;
+  const task = { _id: 'task-1', archivedAt: new Date(), activity: [], save: async () => {} };
+  Task.findOne = (query) => { restoreFilter = query; return { setOptions: async () => task }; };
+  const denied = res();
+  await restoreTask({ user: { _id: 'admin-1', role: 'admin' }, params: { id: 'task-1' } }, denied);
+  assert.equal(denied.statusCode, 403);
+  const restored = res();
+  await restoreTask({ user: { _id: 'creator-1', role: 'sales' }, params: { id: 'task-1' } }, restored);
+  assert.equal(restored.statusCode, 200);
+  assert.equal(restoreFilter.createdBy, 'creator-1');
+  assert.equal(task.archivedAt, undefined);
+});
 
 function res() {
   return {
@@ -185,6 +206,7 @@ afterEach(() => {
   Task.findOne = originalTaskFindOne;
   Task.exists = originalTaskExists;
   User.find = originalUserFind;
+  User.aggregate = originalUserAggregate;
   User.findOne = originalUserFindOne;
   Milestone.findOne = originalMilestoneFindOne;
   Milestone.distinct = originalMilestoneDistinct;
@@ -392,6 +414,37 @@ test('project task assignees must be active project collaborators or the owner',
     await createTask({ ...request, body: { ...request.body, assignee } }, result);
     assert.equal(result.statusCode, 400);
   }
+});
+
+test('project task creator cannot assign a new or delegated task to themselves', async () => {
+  const actor = new mongoose.Types.ObjectId();
+  const projectId = new mongoose.Types.ObjectId();
+  const parentId = new mongoose.Types.ObjectId();
+  Project.findOne = async () => ({ _id: projectId, owner: actor, members: [] });
+  User.find = (filter) => ({ select() { return this; }, limit: async () => filter._id?.$in ? [{ _id: actor }] : [] });
+  const body = { title: 'Project task', project: String(projectId), assignee: String(actor) };
+  const created = res();
+  await createTask({ user: { _id: actor, role: 'manager' }, body }, created);
+  assert.equal(created.statusCode, 400);
+  assert.match(created.body.error.message, /creator cannot be the assignee/);
+  Task.findOne = async () => ({ _id: parentId, project: projectId, assignee: actor, status: 'To Do' });
+  const delegated = res();
+  await delegateTask({ user: { _id: actor, role: 'manager' }, params: { id: String(parentId) }, body }, delegated);
+  assert.equal(delegated.statusCode, 400);
+  assert.match(delegated.body.error.message, /creator cannot be the assignee/);
+});
+
+test('project task cannot be reassigned to its creator', async () => {
+  const creator = new mongoose.Types.ObjectId();
+  const assignee = new mongoose.Types.ObjectId();
+  const projectId = new mongoose.Types.ObjectId();
+  Task.findOne = async () => ({ _id: 'task-1', project: projectId, createdBy: creator, accountableOwner: creator, assignee, status: 'To Do' });
+  Project.findOne = async () => ({ _id: projectId, owner: creator, members: [assignee] });
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const result = res();
+  await updateTask({ user: { _id: creator, role: 'manager' }, params: { id: 'task-1' }, body: { assignee: String(creator) } }, result);
+  assert.equal(result.statusCode, 400);
+  assert.match(result.body.error.message, /creator cannot be the assignee/);
 });
 
 test('project task reassignment cannot select someone outside the project', async () => {
@@ -1116,6 +1169,45 @@ test('only the creator can approve or decline project tasks', async () => {
   assert.equal(task.approvedBy, 'creator-1');
 });
 
+test('project task creator cannot approve their own submission, even after reassignment', async () => {
+  const task = { _id: 'task-1', project: 'project-1', createdBy: 'creator-1', status: 'Review', assignee: 'creator-1', accountableOwner: 'creator-1', reviewSubmissions: [{ submittedBy: 'creator-1', decision: 'pending' }] };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  for (const assignee of ['creator-1', 'other-1']) {
+    task.assignee = assignee;
+    const response = res();
+    await updateTask({ user: { _id: 'creator-1', role: 'manager' }, params: { id: 'task-1' }, body: { status: 'Done' } }, response);
+    assert.equal(response.statusCode, 403);
+  }
+});
+
+test('a legacy self-assigned project task must be reassigned before submission', async () => {
+  Task.findOne = async () => ({ _id: 'task-1', project: 'project-1', createdBy: 'creator-1', assignee: 'creator-1', status: 'To Do' });
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const response = res();
+  await submitTaskForReview({ user: { _id: 'creator-1', role: 'sales' }, params: { id: 'task-1' }, body: { description: 'Finished' } }, response);
+  assert.equal(response.statusCode, 409);
+  assert.match(response.body.error.message, /Reassign/);
+});
+
+test('a creator can decline their old submission after it has been reassigned', async () => {
+  const task = { _id: 'task-1', project: 'project-1', createdBy: 'creator-1', status: 'Review', assignee: 'other-1', accountableOwner: 'creator-1', activity: [], reviewRejections: [], reviewSubmissions: [{ submittedBy: 'creator-1', decision: 'pending' }], save: async () => {}, populate: async () => {} };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const response = res();
+  await rejectTask({ user: { _id: 'creator-1', role: 'sales' }, params: { id: 'task-1' }, body: { comment: 'Please submit your work' } }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(task.reviewSubmissions[0].decision, 'declined');
+});
+
+test('task collaborators cannot reassign another person\'s task', async () => {
+  Task.findOne = async () => ({ _id: 'task-1', createdBy: 'creator-1', accountableOwner: 'owner-1', assignee: 'assignee-1', collaborators: ['collaborator-1'], status: 'To Do' });
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const response = res();
+  await updateTask({ user: { _id: 'collaborator-1', role: 'manager' }, params: { id: 'task-1' }, body: { assignee: 'other-1' } }, response);
+  assert.equal(response.statusCode, 403);
+});
+
 test('a delegated project task cannot be detached or moved to change its reviewer', async () => {
   const task = { _id: 'task-1', project: 'project-1', createdBy: 'creator-1', status: 'Review', assignee: 'sales-1', accountableOwner: 'manager-1', activity: [], reviewSubmissions: [{ description: 'Completed work', submittedBy: 'sales-1', decision: 'pending' }], save: async () => {}, populate: async () => {} };
   Task.findOne = async () => task;
@@ -1513,31 +1605,16 @@ test('approval queue includes created project tasks and non-project tasks owned 
 
 test('monthly leaderboard ranks on-time completed work ahead of delayed work', async () => {
   let userQuery;
-  User.find = (query) => {
-    userQuery = query;
-    return {
-    select() { return this; },
-    sort() { return this; },
-    limit() { return Promise.resolve([{ _id: 'user-1', name: 'Asha', role: 'sales' }, { _id: 'user-2', name: 'Bharat', role: 'sales' }]); },
-    };
+  User.aggregate = async (pipeline) => {
+    userQuery = pipeline[0].$match;
+    return [{ data: [{ _id: 'user-1', name: 'Asha', role: 'sales', assigned: 2, completed: 2, onTime: 1, delayed: 1 }, { _id: 'user-2', name: 'Bharat', role: 'sales', assigned: 0, completed: 0, onTime: 0, delayed: 0 }], total: [{ count: 2 }] }];
   };
-  Task.find = () => ({
-    select() { return this; },
-    limit() {
-      return {
-        lean: async () => [
-          { assignee: 'user-1', status: 'Done', dueDate: new Date('2026-11-10T12:00:00Z'), completedAt: new Date('2026-11-10T10:00:00Z') },
-          { assignee: 'user-1', status: 'Done', dueDate: new Date('2026-11-12T12:00:00Z'), completedAt: new Date('2026-11-13T10:00:00Z') },
-        ],
-      };
-    },
-  });
 
   const response = res();
-  await listTaskLeaderboard({ query: { month: '2026-11', level: 'individual' }, user: { _id: 'viewer-1', role: 'sales' } }, response);
+  await listTaskLeaderboard({ query: { month: '2026-11', level: 'individual' }, user: { _id: 'viewer-1', role: 'admin' } }, response);
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(userQuery, { status: 'active', role: { $nin: ['admin', 'director', 'manager', 'team-lead'] } });
+  assert.deepEqual(userQuery, { status: 'active', role: { $nin: ['admin', 'superadmin', 'director', 'manager', 'team-lead'] } });
   assert.equal(response.body.meta.month, '2026-11');
   assert.equal(response.body.meta.level, 'individual');
   assert.deepEqual(response.body.data[0], {
@@ -1553,11 +1630,7 @@ test('monthly leaderboard ranks on-time completed work ahead of delayed work', a
 
 test('monthly leaderboard accepts manager and team lead levels only', async () => {
   const filters = [];
-  User.find = (filter) => {
-    filters.push(filter);
-    return { select() { return this; }, sort() { return this; }, limit() { return Promise.resolve([]); } };
-  };
-  Task.find = () => ({ select() { return this; }, limit() { return { lean: async () => [] }; } });
+  User.aggregate = async (pipeline) => { filters.push(pipeline[0].$match); return [{ data: [], total: [] }]; };
 
   await listTaskLeaderboard({ query: { month: '2026-11', level: 'manager' }, user: { _id: 'viewer-1', role: 'admin' } }, res());
   await listTaskLeaderboard({ query: { month: '2026-11', level: 'team-lead' }, user: { _id: 'viewer-1', role: 'admin' } }, res());
@@ -1566,6 +1639,17 @@ test('monthly leaderboard accepts manager and team lead levels only', async () =
     { status: 'active', role: { $in: ['manager'] } },
     { status: 'active', role: { $in: ['team-lead'] } },
   ]);
+});
+
+test('leaderboard limits non-admin users to their reporting hierarchy', async () => {
+  let leaderboardFilter;
+  let taskMatch;
+  const viewer = new mongoose.Types.ObjectId();
+  User.find = () => ({ select() { return this; }, cursor: async function* () {} });
+  User.aggregate = async (pipeline) => { leaderboardFilter = pipeline[0].$match; taskMatch = pipeline[1].$lookup.pipeline[0].$match; return [{ data: [], total: [] }]; };
+  await listTaskLeaderboard({ query: { month: '2026-11', level: 'individual' }, user: { _id: viewer, role: 'sales' } }, res());
+  assert.deepEqual(leaderboardFilter._id.$in.map(String), [String(viewer)]);
+  assert.equal(taskMatch.archivedAt, null);
 });
 
 test('superadmin update keeps trusted task attachments', async () => {
@@ -1624,7 +1708,7 @@ test('completed tasks cannot be edited', async () => {
   assert.equal(response.body.error.message, 'Completed tasks cannot be edited');
 });
 
-test('administrator archives a task without deleting its activity history', async () => {
+test('administrator cannot archive a task', async () => {
   const task = { _id: 'task-1', activity: [], save: async () => {} };
   Task.findOne = async () => task;
   const response = res();
@@ -1634,11 +1718,8 @@ test('administrator archives a task without deleting its activity history', asyn
     response,
   );
 
-  assert.equal(response.statusCode, 200);
-  assert.ok(task.archivedAt instanceof Date);
-  assert.equal(task.archivedBy, 'admin-1');
-  assert.equal(task.archiveReason, 'Superseded work');
-  assert.equal(task.activity.at(-1).type, 'archived');
+  assert.equal(response.statusCode, 403);
+  assert.equal(task.archivedAt, undefined);
 });
 
 test('task owner can archive their own task', async () => {
