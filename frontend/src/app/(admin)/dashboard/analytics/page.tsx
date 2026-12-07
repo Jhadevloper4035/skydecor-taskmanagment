@@ -5,7 +5,6 @@ import { Link } from 'react-router-dom'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import Spinner from '@/components/Spinner'
-import DashboardReminders from '@/components/DashboardReminders'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
 import type { ApexOptions } from 'apexcharts'
@@ -32,7 +31,6 @@ const statusColor = (status: string) => (status === 'Done' ? 'success' : status 
 
 const AdminDashboard = () => {
   const token = useAuthStore((state) => state.token)
-  const role = useAuthStore((state) => state.user?.role)
   const [summary, setSummary] = useState<DashboardTaskSummary<Task>>()
   const [users, setUsers] = useState<TaskUser[]>([])
   const [loading, setLoading] = useState(false)
@@ -91,17 +89,6 @@ const AdminDashboard = () => {
     <>
       <PageBreadcrumb title="Admin Dashboard" subName="Task Management" />
       <PageMetaData title="Admin Dashboard" />
-      <DashboardReminders />
-
-      <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-4">
-        <div className="text-muted">Team task overview for ownership, priority, deadlines, and blockers.</div>
-        <div className="d-flex gap-2 flex-wrap ms-auto">
-          {!['admin', 'superadmin'].includes(role || '') && <Link to="/tasks/create" className="btn btn-primary text-nowrap">Create Task</Link>}
-          <Link to="/tasks/exceeded-deadline" className="btn btn-outline-danger text-nowrap">Exceeded Deadline</Link>
-          <Link to="/tasks/all" className="btn btn-outline-primary text-nowrap">All Tasks</Link>
-        </div>
-      </div>
-
       {error && <Alert variant="danger">{error}</Alert>}
       {loading && !summary ? (
         <div className="text-center py-5">
