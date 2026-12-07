@@ -20,7 +20,7 @@ const LeadersPage = ({ role = 'manager' }: LeadersPageProps) => {
   const error = useUserManagementStore((state) => state.error)
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
-  const canManageUsers = user?.role === 'admin'
+  const canManageUsers = ['admin', 'superadmin'].includes(user?.role || '')
   const leaders = useMemo(() => users.filter((item) => item.role === role), [role, users])
   const leaderLabel = role === 'manager' ? 'Manager' : 'Team Lead'
   const leaderTitle = role === 'manager' ? 'All Managers' : 'All Team Leads'

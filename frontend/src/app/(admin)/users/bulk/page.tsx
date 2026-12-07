@@ -77,7 +77,7 @@ const BulkUsers = () => {
     finally { setBusy(false) }
   }
 
-  if (user?.role !== 'admin') return <Alert variant="warning">Only administrators can manage bulk users.</Alert>
+  if (!['admin', 'superadmin'].includes(user?.role || '')) return <Alert variant="warning">Only administrators can manage bulk users.</Alert>
   return <>
     <PageMetaData title="Bulk Users" />
     <Card><CardBody>

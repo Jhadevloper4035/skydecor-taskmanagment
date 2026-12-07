@@ -12,7 +12,7 @@ import { rateLimit } from '../src/middleware/rate-limit.middleware.js';
 import { createAccessTokenPair, isAccessTokenBlocked, rotateSession } from '../src/services/auth-session.service.js';
 import { createPasswordResetCode, hashPassword, hashPasswordResetCode, verifyPassword, verifyPasswordResetCode } from '../src/services/password.service.js';
 import { createAccessToken, hashRefreshToken, verifyAccessToken } from '../src/services/token.service.js';
-import { authenticate } from '../src/middleware/auth.middleware.js';
+import { authenticate, authorizeRoles } from '../src/middleware/auth.middleware.js';
 
 const originals = {
   authCreate: AuthSession.create,
@@ -103,18 +103,18 @@ test('an access token is rejected after its session version changes', async () =
   assert.equal(error?.statusCode, 401);
 });
 
-test('superadmin can access only user creation resources in addition to monitoring', async () => {
+test('superadmin inherits admin route access without inheriting other roles', async () => {
   const token = createAccessToken({ id: 'superadmin-1', role: 'superadmin' });
   BlockedToken.exists = async () => false;
   User.findById = () => ({ select: async () => ({ _id: 'superadmin-1', role: 'superadmin', status: 'active' }) });
-  for (const [baseUrl, path, method, allowed] of [
-    ['/api/users', '/', 'GET', true], ['/api/users', '/', 'POST', true],
-    ['/api/projects', '/departments', 'GET', true], ['/api/projects', '/departments', 'POST', false],
-    ['/api/users', '/person', 'PATCH', false], ['/api/tasks', '/', 'GET', false],
-  ]) {
-    let error;
-    await authenticate({ get: () => `Bearer ${token}`, baseUrl, path, method }, {}, (value) => { error = value; });
-    assert.equal(error?.statusCode, allowed ? undefined : 403, `${method} ${baseUrl}${path}`);
+  const request = { get: () => `Bearer ${token}`, baseUrl: '/api/tasks', path: '/', method: 'GET' };
+  let error;
+  await authenticate(request, {}, (value) => { error = value; });
+  assert.equal(error, undefined);
+  for (const [roles, allowed] of [[['admin'], true], [['superadmin'], true], [['director'], false]]) {
+    let result;
+    authorizeRoles(...roles)(request, {}, (value) => { result = value; });
+    assert.equal(result?.statusCode, allowed ? undefined : 403);
   }
 });
 

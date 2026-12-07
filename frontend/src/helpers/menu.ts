@@ -2,7 +2,7 @@ import { MENU_ITEMS } from '@/assets/data/menu-items'
 import type { MenuItemType } from '@/types/menu'
 
 const isVisible = (item: MenuItemType, role?: string) =>
-  (!item.roles || item.roles.includes(role || '')) && !item.excludeRoles?.includes(role || '')
+  (!item.roles || item.roles.includes(role || '') || (role === 'superadmin' && item.roles.includes('admin'))) && !item.excludeRoles?.includes(role === 'superadmin' ? 'admin' : role || '')
 
 const filterMenuItem = (item: MenuItemType, role?: string): MenuItemType | null => {
   if (!isVisible(item, role)) return null
@@ -14,13 +14,6 @@ const filterMenuItem = (item: MenuItemType, role?: string): MenuItemType | null 
 }
 
 export const getMenuItems = (role?: string): MenuItemType[] => {
-  if (role === 'superadmin') {
-    return MENU_ITEMS
-      .filter((item) => item.key === 'notification-monitor' || item.key === 'user-management')
-      .map((item) => item.key === 'user-management'
-        ? { ...item, children: item.children?.filter((child) => child.key === 'users-create') }
-        : item)
-  }
   return MENU_ITEMS.map((item) => filterMenuItem(item, role)).filter((item): item is MenuItemType => Boolean(item))
 }
 

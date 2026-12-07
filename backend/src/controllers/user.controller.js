@@ -229,7 +229,7 @@ export async function createUser(req, res) {
 }
 
 export async function bulkCreateUsers(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can create users' } });
+  if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can create users' } });
   if (env.isProduction) return res.status(404).json({ error: { message: 'Not found' } });
   const rows = req.body?.users;
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) {
@@ -295,7 +295,7 @@ export async function bulkCreateUsers(req, res) {
 }
 
 export async function sendAccountEmails(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can send account emails' } });
+  if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can send account emails' } });
   if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
   const batchId = randomUUID();
   let queued = 0;
@@ -312,7 +312,7 @@ export async function sendAccountEmails(req, res) {
 }
 
 export async function sendUserWelcomeEmail(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can send welcome emails' } });
+  if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can send welcome emails' } });
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid user ID' } });
   if (!env.email.enabled) return res.status(503).json({ error: { message: 'Email is not configured' } });
   const user = await User.findById(req.params.id);
@@ -338,7 +338,6 @@ export async function listUsers(req, res) {
   }
   const filter = {};
   let usersQuery = User.find(filter);
-  if (req.user?.role === 'superadmin') usersQuery = usersQuery.select('name role status');
   const [users, total] = await Promise.all([
     usersQuery.sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
     User.countDocuments(filter),
@@ -377,7 +376,7 @@ export async function updateUser(req, res) {
   if (req.body?.password !== undefined) return res.status(400).json({ error: { message: 'Use the administrator password action to change passwords' } });
   const update = allowedUserUpdate(stripPassword(req.body));
   if (update.department !== undefined) {
-    if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
+    if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can assign departments' } });
     if (update.department !== null && (typeof update.department !== 'string' || !mongoose.isValidObjectId(update.department))) return res.status(400).json({ error: { message: 'Select a valid department' } });
     if (update.department !== null && !(await Department.exists({ _id: update.department, status: 'active' }))) return res.status(400).json({ error: { message: 'Select an active department' } });
   }
@@ -394,7 +393,7 @@ export async function updateUser(req, res) {
   const emailChanged = update.email !== undefined && String(update.email).trim().toLowerCase() !== String(currentUser.email).trim().toLowerCase();
   const phoneChanged = update.phone !== undefined && String(update.phone).trim() !== String(currentUser.phone || '').trim();
   const roleChanged = update.role !== undefined && update.role !== currentUser.role;
-  if ((emailChanged || phoneChanged) && req.user?.role !== 'admin') {
+  if ((emailChanged || phoneChanged) && !['admin', 'superadmin'].includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can change login details' } });
   }
   if (!emailChanged) delete update.email;
@@ -416,7 +415,7 @@ export async function updateUser(req, res) {
   }
 
   const suppliedReportingTo = update.reportingTo !== undefined;
-  if (suppliedReportingTo && !PRIVILEGED_ROLES.includes(req.user?.role)) {
+  if (suppliedReportingTo && !['admin', 'superadmin'].includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can configure reporting relationships' } });
   }
 
@@ -527,7 +526,7 @@ export async function updateUser(req, res) {
 }
 
 export async function resetUserPassword(req, res) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: { message: 'Only administrators can reset user passwords' } });
+  if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can reset user passwords' } });
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: { message: 'Invalid user ID' } });
   const password = req.body?.password;
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) {

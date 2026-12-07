@@ -222,7 +222,7 @@ const TaskDetail = () => {
 
   const canAddTaskNote = Boolean(
     task
-    && currentUser?.role !== 'admin'
+    && !['admin', 'superadmin'].includes(currentUser?.role || '')
     && task.status !== 'Review'
     && task.status !== 'Done'
     && [task.createdBy, task.accountableOwner, task.assignee, ...(task.collaborators || [])]
@@ -230,17 +230,17 @@ const TaskDetail = () => {
   )
   const canEditTask = Boolean(
     task
-    && currentUser?.role !== 'admin'
+    && !['admin', 'superadmin'].includes(currentUser?.role || '')
     && task.status !== 'Done'
     && [task.createdBy, task.accountableOwner].some((person) => personId(person) === currentUser?._id),
   )
   const latestSubmission = task?.reviewSubmissions?.[task.reviewSubmissions.length - 1]
   const hasPendingSubmission = Boolean(latestSubmission && (!latestSubmission.decision || latestSubmission.decision === 'pending'))
   const selfAssignedProjectTask = Boolean(task?.project && personId(task.createdBy) === personId(task.assignee))
-  const canSubmitForReview = Boolean(currentUser?.role !== 'admin' && task && !selfAssignedProjectTask && task.status !== 'Done' && (task.status !== 'Review' || !hasPendingSubmission) && personId(task.assignee) === currentUser?._id)
+  const canSubmitForReview = Boolean(!['admin', 'superadmin'].includes(currentUser?.role || '') && task && !selfAssignedProjectTask && task.status !== 'Done' && (task.status !== 'Review' || !hasPendingSubmission) && personId(task.assignee) === currentUser?._id)
   const canDecline = Boolean(
     task
-    && currentUser?.role !== 'admin'
+    && !['admin', 'superadmin'].includes(currentUser?.role || '')
     && task.status === 'Review'
     && hasPendingSubmission
     && personId(task.project ? task.createdBy : task.accountableOwner) === currentUser?._id

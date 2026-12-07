@@ -29,10 +29,10 @@ const ProfileDropdown = () => {
           <span className="profile-dropdown-name">{user?.name || 'User'}</span>
           <span className="profile-dropdown-role">{user?.role || 'member'}</span>
         </DropdownHeader>
-        {user?.role !== 'superadmin' && <DropdownItem as={Link} to="/pages/profile">
+        <DropdownItem as={Link} to="/pages/profile">
           <IconifyIcon icon="bx:user-circle" className="text-muted fs-18 align-middle me-1" />
           <span className="align-middle">Profile</span>
-        </DropdownItem>}
+        </DropdownItem>
         <DropdownItem as={Link} to="/pages/change-password">
           <IconifyIcon icon="bx:key" className="text-muted fs-18 align-middle me-1" />
           <span className="align-middle">Change Password</span>

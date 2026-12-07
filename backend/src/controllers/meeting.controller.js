@@ -4,7 +4,7 @@ import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 import { randomUUID } from 'node:crypto';
 
-const ADMIN_ROLES = ['admin'];
+const ADMIN_ROLES = ['admin', 'superadmin'];
 const ACTIVE_STATUSES = ['SCHEDULED', 'RESCHEDULED'];
 
 function canManageAllMeetings(user) {

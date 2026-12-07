@@ -10,8 +10,8 @@ import { signAttachmentUrls, trustedAttachment } from '../services/upload.servic
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
 
-const TASK_MANAGEMENT_ADMIN_ROLES = ['admin'];
-const TASK_MONITORING_ROLES = ['admin'];
+const TASK_MANAGEMENT_ADMIN_ROLES = ['admin', 'superadmin'];
+const TASK_MONITORING_ROLES = ['admin', 'superadmin'];
 const TASK_ASSIGNER_ROLES = [...TASK_MANAGEMENT_ADMIN_ROLES, 'director', 'manager', 'team-lead'];
 const LEADERBOARD_LEVELS = {
   manager: { roles: ['manager'] },

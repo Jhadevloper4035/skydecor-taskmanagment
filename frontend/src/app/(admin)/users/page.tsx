@@ -85,12 +85,12 @@ const UsersPage = () => {
   const [page, setPage] = useState(1)
   const isManager = user?.role === 'manager'
   const isDirector = user?.role === 'director'
-  const isAdmin = user?.role === 'admin'
-  const canManageUsers = user?.role === 'admin' || isDirector || isManager
+  const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
+  const canManageUsers = ['admin', 'superadmin'].includes(user?.role || '') || isDirector || isManager
   const pageTitle = isDirector || isManager ? 'My Team' : 'All Users'
   const roleFilter = ['director', 'manager', 'team-lead'].includes(searchParams.get('role') || '') ? searchParams.get('role') || '' : ''
   const editableRoles = (item: UserType) =>
-    roles.map((role) => role.name).filter((role) => role === item.role || user?.role === 'admin' || (!privilegedRoles.includes(role) && (!isDirector || role !== 'director') && (!isManager || role !== 'manager')))
+    roles.map((role) => role.name).filter((role) => role === item.role || ['admin', 'superadmin'].includes(user?.role || '') || (!privilegedRoles.includes(role) && (!isDirector || role !== 'director') && (!isManager || role !== 'manager')))
   const reportingRole = editForm.role === 'manager' ? 'director' : editForm.role === 'team-lead' ? 'manager' : 'team-lead'
   const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
   const reportingLabel = editForm.role === 'manager' ? 'Reporting Director' : editForm.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'
@@ -441,13 +441,13 @@ const UsersPage = () => {
                     <td className="text-end">
                       <div className="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2 text-nowrap">
                         {isAdmin && <Button size="sm" variant="outline-primary" type="button" disabled={item.status !== 'active' || !item.email || !!sendingWelcome} onClick={() => sendWelcomeEmail(item)} title={item.status !== 'active' ? 'Only active users can receive welcome emails' : 'Send welcome email'}><IconifyIcon icon="bx:envelope" className="me-1" />{sendingWelcome === item._id ? 'Queuing…' : 'Welcome email'}</Button>}
-                        {isAdmin && <Button size="sm" variant="outline-secondary" type="button" onClick={() => { setPasswordError(''); setPasswordUser(item) }}><IconifyIcon icon="bx:key" className="me-1" />Reset password</Button>}
+                        {isAdmin && item.role !== 'superadmin' && <Button size="sm" variant="outline-secondary" type="button" onClick={() => { setPasswordError(''); setPasswordUser(item) }}><IconifyIcon icon="bx:key" className="me-1" />Reset password</Button>}
                         {isAdmin && ['manager', 'team-lead'].includes(item.role) && (
                           <Link to={`/users/managers/${item._id}`} className="btn btn-sm btn-outline-secondary">
                             View Team
                           </Link>
                         )}
-                        {isAdmin ? <Link className="btn btn-sm btn-outline-primary" to={`/users/${item._id}/edit`}>
+                        {item.role === 'superadmin' ? null : isAdmin ? <Link className="btn btn-sm btn-outline-primary" to={`/users/${item._id}/edit`}>
                           <IconifyIcon icon="bx:edit" className="me-1" />Edit
                         </Link> : <Button size="sm" variant="outline-primary" type="button" onClick={() => openEdit(item)}>
                           <IconifyIcon icon="bx:edit" className="me-1" />
@@ -457,7 +457,7 @@ const UsersPage = () => {
                           size="sm"
                           variant={item.status === 'suspended' ? 'outline-success' : 'outline-danger'}
                           type="button"
-                          disabled={item.role === 'admin'}
+                          disabled={['admin', 'superadmin'].includes(item.role)}
                           title={item.role === 'admin' ? 'The admin account must remain active' : undefined}
                           className="d-inline-flex align-items-center gap-1"
                           onClick={() => { if (window.confirm(`${item.status === 'suspended' ? 'Unlock' : 'Lock'} ${item.name}’s account?${item.status === 'suspended' ? '' : ' They will be signed out.'}`)) void updateUser(item._id, { status: item.status === 'suspended' ? 'active' : 'suspended' }) }}>

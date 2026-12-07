@@ -41,8 +41,8 @@ export default function ArchivedTasks() {
     <Card><CardBody>
       {error && <Alert variant="danger" role="alert">{error}</Alert>}
       {loading ? <p>Loading tasks…</p> : tasks.length === 0 ? <p>No archived tasks.</p> :
-        <Table responsive><thead><tr><th>Ticket</th><th>Task</th>{user?.role !== 'admin' && <th>Action</th>}</tr></thead>
-          <tbody>{tasks.map((task) => <tr key={task._id}><td>{task.ticketNumber || '—'}</td><td>{task.title}</td>{user?.role !== 'admin' && <td><Button size="sm" disabled={Boolean(restoring)} onClick={() => void restore(task)}>{restoring === task._id ? 'Restoring…' : 'Restore'}</Button></td>}</tr>)}</tbody>
+        <Table responsive><thead><tr><th>Ticket</th><th>Task</th>{!['admin', 'superadmin'].includes(user?.role || '') && <th>Action</th>}</tr></thead>
+          <tbody>{tasks.map((task) => <tr key={task._id}><td>{task.ticketNumber || '—'}</td><td>{task.title}</td>{!['admin', 'superadmin'].includes(user?.role || '') && <td><Button size="sm" disabled={Boolean(restoring)} onClick={() => void restore(task)}>{restoring === task._id ? 'Restoring…' : 'Restore'}</Button></td>}</tr>)}</tbody>
         </Table>}
     </CardBody></Card>
   </>

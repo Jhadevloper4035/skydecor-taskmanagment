@@ -52,7 +52,7 @@ const CreateUserPage = () => {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [departments, setDepartments] = useState<{ _id: string; name: string; code: string }[]>([])
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
   const isSuperadmin = user?.role === 'superadmin'
   const canManageUsers = isAdmin || isSuperadmin
   const pageTitle = userId ? 'Edit User' : 'Create User'

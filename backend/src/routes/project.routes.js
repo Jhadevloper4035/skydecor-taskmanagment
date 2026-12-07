@@ -27,7 +27,7 @@ projectRouter.get('/departments', asyncHandler(listDepartments));
 projectRouter.post('/departments', asyncHandler(createDepartment));
 
 export function restrictAdminProjectChanges(req, res, next) {
-  if (req.user.role === 'admin' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+  if (['admin', 'superadmin'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     return res.status(403).json({ error: { message: 'Administrators have read-only project access' } });
   }
   return next();

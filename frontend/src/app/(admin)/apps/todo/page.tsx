@@ -128,7 +128,7 @@ const TODO = () => {
   const [error, setError] = useState('')
   const isTodoPage = pathname.includes('/apps/todo')
   const canAssign = !isTodoPage && ['director', 'manager', 'team-lead'].includes(user?.role || '')
-  const isAdminPanel = user?.role === 'admin'
+  const isAdminPanel = ['admin', 'superadmin'].includes(user?.role || '')
   const isDirectorPanel = user?.role === 'director'
   const isManagerPanel = user?.role === 'manager'
   const isTeamLeadPanel = user?.role === 'team-lead'

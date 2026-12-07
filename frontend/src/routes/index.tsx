@@ -73,12 +73,12 @@ const DashboardRedirect = () => {
 
 const CreateProjectRoute = () => {
   const role = useAuthStore((state) => state.user?.role)
-  return role === 'admin' ? <Navigate to={dashboardPath(role)} replace /> : <CreateProject />
+  return ['admin', 'superadmin'].includes(role || '') ? <Navigate to={dashboardPath(role)} replace /> : <CreateProject />
 }
 
 const CreateMilestoneRoute = () => {
   const role = useAuthStore((state) => state.user?.role)
-  return role === 'admin' ? <Navigate to="/projects" replace /> : <CreateMilestone />
+  return ['admin', 'superadmin'].includes(role || '') ? <Navigate to="/projects" replace /> : <CreateMilestone />
 }
 
 const ApprovalQueueRoute = () => {
@@ -98,7 +98,7 @@ const UpdateTaskRoute = () => {
 
 const PersonalDashboard = () => {
   const role = useAuthStore((state) => state.user?.role)
-  return ['admin', 'director', 'manager'].includes(role || '') ? <Navigate to={dashboardPath(role)} replace /> : <Sales />
+  return ['admin', 'superadmin', 'director', 'manager'].includes(role || '') ? <Navigate to={dashboardPath(role)} replace /> : <Sales />
 }
 
 export type RoutesProps = {

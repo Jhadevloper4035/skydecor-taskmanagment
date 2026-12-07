@@ -28,7 +28,7 @@ export const taskRouter = Router();
 
 taskRouter.use(asyncHandler(authenticate));
 export function restrictAdminTaskChanges(req, res, next) {
-  if (req.user.role === 'admin' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+  if (['admin', 'superadmin'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     return res.status(403).json({ error: { message: 'Administrators have read-only task access' } });
   }
   return next();

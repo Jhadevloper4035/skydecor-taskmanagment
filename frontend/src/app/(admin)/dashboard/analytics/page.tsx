@@ -96,7 +96,7 @@ const AdminDashboard = () => {
       <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-4">
         <div className="text-muted">Team task overview for ownership, priority, deadlines, and blockers.</div>
         <div className="d-flex gap-2 flex-wrap ms-auto">
-          {role !== 'admin' && <Link to="/tasks/create" className="btn btn-primary text-nowrap">Create Task</Link>}
+          {!['admin', 'superadmin'].includes(role || '') && <Link to="/tasks/create" className="btn btn-primary text-nowrap">Create Task</Link>}
           <Link to="/tasks/exceeded-deadline" className="btn btn-outline-danger text-nowrap">Exceeded Deadline</Link>
           <Link to="/tasks/all" className="btn btn-outline-primary text-nowrap">All Tasks</Link>
         </div>

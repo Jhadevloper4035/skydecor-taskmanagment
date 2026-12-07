@@ -124,8 +124,8 @@ const TeamHierarchyPage = () => {
   const error = useUserManagementStore((state) => state.error)
   const fetchHierarchyUsers = useUserManagementStore((state) => state.fetchHierarchyUsers)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
-  const isAdmin = ['admin'].includes(user?.role || '')
-  const canViewHierarchy = ['admin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
+  const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
+  const canViewHierarchy = ['admin', 'superadmin', 'director', 'manager', 'team-lead'].includes(user?.role || '')
 
   useEffect(() => {
     if (canViewHierarchy) fetchHierarchyUsers().catch(() => undefined)

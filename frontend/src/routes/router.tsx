@@ -32,7 +32,7 @@ const AppRouter = (props: RouteProps) => {
           element={
             loading ? null : !isAuthenticated ? (
               <Navigate to={{ pathname: '/auth/sign-in', search: `?redirectTo=${redirectTo}` }} replace />
-            ) : !route.roles || (user?.role && route.roles.includes(user.role)) ? (
+            ) : !route.roles || (user?.role && (route.roles.includes(user.role) || (user.role === 'superadmin' && route.roles.includes('admin')))) ? (
               <AdminLayout {...props}>{route.element}</AdminLayout>
             ) : (
               <Navigate to={dashboardPath(user?.role)} replace />

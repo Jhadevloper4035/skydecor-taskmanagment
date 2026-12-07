@@ -22,7 +22,7 @@ export default function CreateMilestone() {
 
   useEffect(() => {
     apiFetch<{ data: Project[] }>('/projects', { token })
-      .then((result) => setProjects(result.data.filter((project) => user?.role === 'admin' || project.owner?._id === user?._id || project.members?.some((member) => member._id === user?._id))))
+      .then((result) => setProjects(result.data.filter((project) => ['admin', 'superadmin'].includes(user?.role || '') || project.owner?._id === user?._id || project.members?.some((member) => member._id === user?._id))))
       .catch((cause) => setError(cause instanceof Error ? cause.message : 'Unable to load projects'))
       .finally(() => setLoading(false))
   }, [token, user?._id, user?.role])

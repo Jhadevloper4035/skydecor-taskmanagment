@@ -8,7 +8,7 @@ import { descendantIds } from '../services/hierarchy.service.js';
 import { recordAudit } from '../services/audit.service.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 
-const ADMIN_ROLES = ['admin'];
+const ADMIN_ROLES = ['admin', 'superadmin'];
 
 function canManageStructure(user) {
   return ADMIN_ROLES.includes(user.role);

@@ -88,6 +88,20 @@ test('unchanged login details are not written over a concurrent admin change', a
   assert.equal(saved.phone, '654321');
 });
 
+test('superadmin can update user details and department like admin', async () => {
+  const userId = new mongoose.Types.ObjectId();
+  const department = String(new mongoose.Types.ObjectId());
+  User.findById = async () => ({ _id: userId, role: 'sales', email: 'old@example.com', phone: '123456', status: 'active' });
+  Department.exists = async () => true;
+  User.findByIdAndUpdate = async (_id, update) => ({ _id: userId, ...update });
+  AuditLog.create = async (entries) => entries;
+  const response = res();
+  await updateUser({ user: { _id: new mongoose.Types.ObjectId(), role: 'superadmin' }, params: { id: String(userId) }, body: { name: 'Updated', department } }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.data.name, 'Updated');
+  assert.equal(response.body.data.department, department);
+});
+
 test('superadmin can create an admin only if one does not already exist', async () => {
   const actor = new mongoose.Types.ObjectId();
   User.exists = async () => null;

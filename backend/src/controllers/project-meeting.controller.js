@@ -8,9 +8,9 @@ import { env } from '../config/env.js';
 
 async function accessibleProject(user, projectId, write = false) {
   if (!mongoose.isValidObjectId(projectId)) return null;
-  if (write && user.role === 'admin') return null;
+  if (write && ['admin', 'superadmin'].includes(user.role)) return null;
   const filter = { _id: projectId, status: 'active' };
-  if (user.role !== 'admin') filter.$or = [{ owner: user._id }, { members: user._id }, ...(!write ? [{ viewers: user._id }] : [])];
+  if (!['admin', 'superadmin'].includes(user.role)) filter.$or = [{ owner: user._id }, { members: user._id }, ...(!write ? [{ viewers: user._id }] : [])];
   return Project.findOne(filter);
 }
 
@@ -49,10 +49,10 @@ export async function listUpcomingProjectMeetings(req, res) {
   const page = Number(req.query.page ?? 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.status(400).json({ error: { message: 'Invalid page' } });
   if (req.query.scope !== undefined && req.query.scope !== 'all') return res.status(400).json({ error: { message: 'Invalid meeting scope' } });
-  if (req.query.scope === 'all' && req.user.role !== 'admin') return res.status(403).json({ error: { message: 'Forbidden' } });
+  if (req.query.scope === 'all' && !['admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: { message: 'Forbidden' } });
   const allMeetings = req.query.scope === 'all';
   const userId = new mongoose.Types.ObjectId(req.user._id);
-  const projectAccess = req.user.role === 'admin' ? { 'projectInfo.status': 'active' } : {
+  const projectAccess = ['admin', 'superadmin'].includes(req.user.role) ? { 'projectInfo.status': 'active' } : {
     'projectInfo.status': 'active',
     $or: [{ 'projectInfo.owner': userId }, { 'projectInfo.members': userId }, { 'projectInfo.viewers': userId }],
   };

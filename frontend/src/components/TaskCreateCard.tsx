@@ -103,7 +103,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
   const canAssign = Boolean(user) && !['admin', 'superadmin'].includes(user?.role || '')
   const assigneeLabel = user?.role === 'director' ? 'manager' : user?.role === 'manager' ? 'team lead' : user?.role === 'team-lead' ? 'team member' : 'assignee'
   const uploading = pendingUploads > 0
-  const canEditExistingTask = !taskId || user?.role === 'admin' || taskOwnerIds.includes(user?._id || '')
+  const canEditExistingTask = !taskId || ['admin', 'superadmin'].includes(user?.role || '') || taskOwnerIds.includes(user?._id || '')
   const canReassign = canAssignGeneral || Boolean(taskId && form.project && taskCreatorId === user?._id)
 
   const updatePendingUploads = (change: number) => {

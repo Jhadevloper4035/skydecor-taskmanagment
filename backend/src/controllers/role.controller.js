@@ -26,7 +26,7 @@ export async function createRole(req, res) {
 
   if (name === 'superadmin') return res.status(400).json({ error: { message: 'This role is no longer available' } });
 
-  if (PRIVILEGED_ROLES.includes(name) && req.user?.role !== 'admin') {
+  if (PRIVILEGED_ROLES.includes(name) && !['admin', 'superadmin'].includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only admin can create privileged roles' } });
   }
 

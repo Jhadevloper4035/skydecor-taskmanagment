@@ -131,14 +131,14 @@ test('delayed milestone listing limits results to accessible active projects and
 });
 
 test('admin task access is read-only while other roles can make requests', () => {
-  for (const method of ['POST', 'PATCH', 'DELETE']) {
+  for (const [role, method] of ['admin', 'superadmin'].flatMap((role) => ['POST', 'PATCH', 'DELETE'].map((method) => [role, method]))) {
     const denied = response();
     let nextCalled = false;
-    restrictAdminTaskChanges({ user: { role: 'admin' }, method }, denied, () => { nextCalled = true; });
+    restrictAdminTaskChanges({ user: { role }, method }, denied, () => { nextCalled = true; });
     assert.equal(denied.statusCode, 403);
     assert.equal(nextCalled, false);
   }
-  for (const [role, method] of [['admin', 'GET'], ['manager', 'POST']]) {
+  for (const [role, method] of [['admin', 'GET'], ['superadmin', 'GET'], ['manager', 'POST']]) {
     let nextCalled = false;
     restrictAdminTaskChanges({ user: { role }, method }, response(), () => { nextCalled = true; });
     assert.equal(nextCalled, true);
@@ -146,14 +146,14 @@ test('admin task access is read-only while other roles can make requests', () =>
 });
 
 test('admin project access is read-only while retaining department administration', () => {
-  for (const method of ['POST', 'PATCH', 'DELETE']) {
+  for (const [role, method] of ['admin', 'superadmin'].flatMap((role) => ['POST', 'PATCH', 'DELETE'].map((method) => [role, method]))) {
     const denied = response();
     let nextCalled = false;
-    restrictAdminProjectChanges({ user: { role: 'admin' }, method }, denied, () => { nextCalled = true; });
+    restrictAdminProjectChanges({ user: { role }, method }, denied, () => { nextCalled = true; });
     assert.equal(denied.statusCode, 403);
     assert.equal(nextCalled, false);
   }
-  for (const [role, method] of [['admin', 'GET'], ['manager', 'POST']]) {
+  for (const [role, method] of [['admin', 'GET'], ['superadmin', 'GET'], ['manager', 'POST']]) {
     let nextCalled = false;
     restrictAdminProjectChanges({ user: { role }, method }, response(), () => { nextCalled = true; });
     assert.equal(nextCalled, true);

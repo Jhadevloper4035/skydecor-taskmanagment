@@ -58,7 +58,7 @@ const MeetingTimeline = ({ meeting }: { meeting: Meeting }) => {
 const MyMeetings = () => {
   const token = useAuthStore((state) => state.token)
   const currentUser = useAuthStore((state) => state.user)
-  const isAdmin = currentUser?.role === 'admin'
+  const isAdmin = ['admin', 'superadmin'].includes(currentUser?.role || '')
   const { meetingId } = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
