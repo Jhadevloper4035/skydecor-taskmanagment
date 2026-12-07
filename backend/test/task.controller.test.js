@@ -111,6 +111,23 @@ test('task list supports pagination without a project filter', async () => {
   assert.equal(invalid.statusCode, 400);
 });
 
+test('paginated task list includes completed tasks and can filter them', async () => {
+  const filters = [];
+  Task.find = (filter) => { filters.push(filter); return { populate() { return this; }, sort() { return this; }, skip() { return this; }, limit() { return Promise.resolve([]); } }; };
+  Task.countDocuments = async (filter) => { assert.equal(filter.archivedAt, null); return 1; };
+  for (const query of [{ page: '1' }, { page: '1', status: 'Done' }]) {
+    const response = res();
+    await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.meta.total, 1);
+  }
+  assert.equal(filters[0].status, undefined);
+  assert.equal(filters[1].status, 'Done');
+  const invalid = res();
+  await listTasks({ user: { _id: 'admin-1', role: 'admin' }, query: { status: { $ne: 'Done' } } }, invalid);
+  assert.equal(invalid.statusCode, 400);
+});
+
 test('project task tracking enforces project and task visibility and paginates', async () => {
   const actor = new mongoose.Types.ObjectId();
   const project = new mongoose.Types.ObjectId();

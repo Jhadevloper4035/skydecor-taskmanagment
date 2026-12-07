@@ -113,7 +113,7 @@ Generate the known-hosts value from a trusted administrator machine, verify its 
 ssh-keyscan -H your-lightsail-host
 ```
 
-Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. Three sequential jobs build and test the application, build and push both Docker images, then connect to Lightsail and deploy the images for that commit with `docker compose up --wait`. Each production job uses the GitHub production environment and may require its configured approval.
+Push to `main`, or run the **CI and Deploy to Lightsail** workflow manually. Three sequential jobs build and test the application, build and push both Docker images, then connect to Lightsail and deploy the images for that commit with `docker compose up --wait`. Each production job uses the GitHub production environment and may require its configured approval. The deployment allows up to 15 minutes for container readiness, including the initial ClamAV signature download. If ClamAV remains unhealthy, inspect its health status and logs on the host; uploads remain unavailable until the scanner is healthy.
 
 To apply changed GitHub secrets, run the workflow again or push to `main`. Editing the local ignored `.env.production` file does not update GitHub secrets.
 

@@ -496,6 +496,7 @@ export async function getDashboardTaskSummary(req, res) {
 }
 
 export async function listTasks(req, res) {
+  if (req.query.status !== undefined && !TASK_STATUSES.includes(req.query.status)) return res.status(400).json({ error: { message: 'Invalid task status' } });
   const extra = req.query.status ? { status: req.query.status } : {};
   let projectPage;
   if (req.query.page !== undefined) {
@@ -547,7 +548,7 @@ export async function listTasks(req, res) {
 
   if (projectPage) query = query.skip((projectPage - 1) * 100).limit(100);
   else query = query.limit(req.user.role === 'director' ? 1000 : 100);
-  const [tasks, total] = await Promise.all([query, projectPage ? Task.countDocuments(filter) : Promise.resolve(undefined)]);
+  const [tasks, total] = await Promise.all([query, projectPage ? Task.countDocuments({ ...filter, archivedAt: null }) : Promise.resolve(undefined)]);
 
   return res.json({ data: await Promise.all(tasks.map(taskData)), ...(projectPage ? { meta: { page: projectPage, total, limit: 100 } } : {}) });
 }

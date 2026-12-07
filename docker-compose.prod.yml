@@ -19,6 +19,12 @@ services:
   clamav:
     image: clamav/clamav:stable
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
     volumes:
       - clamav_database:/var/lib/clamav
 

@@ -100,6 +100,8 @@ const TODO = () => {
   const token = useAuthStore((state) => state.token)
   const user = useAuthStore((state) => state.user)
   const [todos, setTodos] = useState<SalesTodo[]>([])
+  const [taskPage, setTaskPage] = useState(1)
+  const [taskTotal, setTaskTotal] = useState(0)
   const [users, setUsers] = useState<UserType[]>([])
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [form, setForm] = useState(emptyForm)
@@ -127,6 +129,7 @@ const TODO = () => {
   const [reviewSavingId, setReviewSavingId] = useState('')
   const [error, setError] = useState('')
   const isTodoPage = pathname.includes('/apps/todo')
+  const isAllTasksPage = pathname === '/tasks/all'
   const canAssign = !isTodoPage && ['director', 'manager', 'team-lead'].includes(user?.role || '')
   const isAdminPanel = ['admin', 'superadmin'].includes(user?.role || '')
   const isDirectorPanel = user?.role === 'director'
@@ -143,6 +146,10 @@ const TODO = () => {
   const panelDescription = isApprovalRequiredPage ? 'Submitted tasks waiting for your approval or decline decision.' : isCreatedByMePage ? 'Tasks you created, including work assigned across the reporting ladder.' : isAssignedToMePage ? 'Tasks currently assigned to you.' : isAdminPanel ? 'All tasks across managers, team leads, and team members' : isDirectorPanel ? 'All tasks across your reporting hierarchy and department teams' : isManagerPanel ? 'Your work and tasks across all of your team leads and members' : isTeamLeadPanel ? 'Your work and tasks assigned to your team members' : 'Tasks assigned to you'
   const apiPath = isTodoPage ? '/todos' : '/tasks'
   const listQuery = new URLSearchParams()
+  if (isAllTasksPage) {
+    listQuery.set('page', String(taskPage))
+    if (statusFilter) listQuery.set('status', statusFilter)
+  }
   if (isCreatedByMePage) listQuery.set('createdBy', 'me')
   if (isAssignedToMePage) listQuery.set('assignedTo', 'me')
   if (isExceededDeadlinePage && !isTodoPage) listQuery.set('deadline', 'exceeded')
@@ -184,13 +191,14 @@ const TODO = () => {
     setError('')
     try {
       const [todoRes, userRes, projectRes] = await Promise.all([
-        apiFetch<{ data: SalesTodo[] }>(listPath, { token }),
+        apiFetch<{ data: SalesTodo[]; meta?: { total: number } }>(listPath, { token }),
         canAssign
           ? apiFetch<{ data: UserType[] }>(isDirectorPanel ? '/users/hierarchy' : '/tasks/assignees', { token })
           : Promise.resolve({ data: [] }),
         canAssign ? apiFetch<{ data: ProjectOption[] }>('/projects', { token }) : Promise.resolve({ data: [] }),
       ])
       setTodos(todoRes.data)
+      if (isAllTasksPage) setTaskTotal(todoRes.meta?.total ?? 0)
       setUsers(userRes.data)
       setProjects(projectRes.data)
     } catch (e) {
@@ -202,7 +210,7 @@ const TODO = () => {
 
   useEffect(() => {
     load()
-  }, [apiPath, canAssign, isApprovalRequiredPage, isAssignedToMePage, isCreatedByMePage, isDirectorPanel, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, listPath, token])
+  }, [apiPath, canAssign, isAllTasksPage, isApprovalRequiredPage, isAssignedToMePage, isCreatedByMePage, isDirectorPanel, isExceededDeadlinePage, isPendingPage, isTodoPage, itemName, listPath, token])
 
   const visibleTodos = useMemo(() => {
     const query = search.toLowerCase().trim()
@@ -248,6 +256,7 @@ const TODO = () => {
     setGroupFilter('')
     setProjectFilter('')
     setStatusFilter('')
+    if (isAllTasksPage) setTaskPage(1)
     setPriorityFilter('')
     setFromDateFilter('')
     setToDateFilter('')
@@ -769,7 +778,7 @@ const TODO = () => {
               </div>
             )}
             <div style={{ flex: '1 1 190px' }}>
-              <Form.Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <Form.Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); if (isAllTasksPage) setTaskPage(1) }}>
                 <option value="">All statuses</option>
                 {(isTodoPage ? todoStatuses : taskStatuses).map((status) => (
                   <option key={status} value={status}>
@@ -799,6 +808,7 @@ const TODO = () => {
               </Button>
             )}
           </div>}
+          {isAllTasksPage && <div className="text-muted small mt-2">Status applies to all tasks. Other filters apply to the current page.</div>}
         </CardBody>
         )}
         {isTodoPage ? (
@@ -1059,6 +1069,15 @@ const TODO = () => {
             <Alert variant="info" className="mb-0">
               No {itemName.toLowerCase()}s found
             </Alert>
+          </div>
+        )}
+        {isAllTasksPage && !loading && taskTotal > 0 && (
+          <div className="d-flex justify-content-between align-items-center gap-2 p-3">
+            <span>Page {taskPage} of {Math.ceil(taskTotal / 100)} · {taskTotal} tasks</span>
+            <div className="d-flex gap-2">
+              <Button variant="outline-secondary" size="sm" disabled={taskPage === 1} onClick={() => setTaskPage((page) => page - 1)}>Previous</Button>
+              <Button variant="outline-secondary" size="sm" disabled={taskPage * 100 >= taskTotal} onClick={() => setTaskPage((page) => page + 1)}>Next</Button>
+            </div>
           </div>
         )}
       </Card>

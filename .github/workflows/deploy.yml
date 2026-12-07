@@ -244,6 +244,6 @@ jobs:
              printf '%s' \"\$docker_token\" | docker login --username '$DOCKERHUB_USERNAME' --password-stdin; unset docker_token; \
              cd '$LIGHTSAIL_APP_DIR' && \
              BACKEND_IMAGE='$BACKEND_IMAGE' FRONTEND_IMAGE='$FRONTEND_IMAGE' RUNTIME_ENV_FILE=\"\$temp_env\" \
-             docker compose --env-file \"\$temp_env\" -f docker-compose.prod.yml up -d --pull always --remove-orphans --wait --wait-timeout 120 && \
+             docker compose --env-file \"\$temp_env\" -f docker-compose.prod.yml up -d --pull always --remove-orphans --wait --wait-timeout 900 && \
              BACKEND_IMAGE='$BACKEND_IMAGE' FRONTEND_IMAGE='$FRONTEND_IMAGE' RUNTIME_ENV_FILE=\"\$temp_env\" \
              docker compose --env-file \"\$temp_env\" -f docker-compose.prod.yml up -d --force-recreate --no-deps --wait --wait-timeout 60 nginx"
