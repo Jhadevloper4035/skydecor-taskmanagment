@@ -4,6 +4,7 @@ import Spinner from '@/components/Spinner'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
 import { apiFetch } from '@/helpers/api'
+import { indianMobilePattern, mobileDigits } from '@/helpers/phone'
 import { useAuthStore } from '@/store/authStore'
 import { toast } from 'react-toastify'
 import { useUserManagementStore } from '@/store/userManagementStore'
@@ -224,7 +225,7 @@ const UsersPage = () => {
     setEditForm({
       name: item.name,
       email: item.email,
-      phone: item.phone || '',
+      phone: mobileDigits(item.phone || ''),
       designation: item.designation || '',
       department: item.department || '',
       role: item.role,
@@ -259,15 +260,22 @@ const UsersPage = () => {
       return
     }
 
-    if (!phone) {
-      setError('Enter a mobile number')
+    if (!indianMobilePattern.test(phone)) {
+      setError('Enter a valid 10-digit Indian mobile number starting with 6–9')
+      return
+    }
+
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: editForm.timezone.trim() || 'UTC' })
+    } catch {
+      setError('Select a valid timezone')
       return
     }
 
     const patch: Omit<Partial<UserType>, 'manager'> & { manager?: string | null } = {
       name,
       email,
-      phone,
+      phone: `+91${phone}`,
       designation: editForm.designation.trim(),
       role: editForm.role,
       manager: editForm.manager || null,
@@ -491,20 +499,20 @@ const UsersPage = () => {
             {error && <Alert variant="danger" role="alert">{error}</Alert>}
             <Form.Group className="mb-3">
               <Form.Label>Name</Form.Label>
-              <Form.Control required value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} />
+              <Form.Control required maxLength={120} value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} />
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Email</Form.Label>
-              <Form.Control required type="email" disabled={!isAdmin} value={editForm.email} onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} />
+              <Form.Control required type="email" maxLength={254} disabled={!isAdmin} value={editForm.email} onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} />
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Mobile Number</Form.Label>
-              <Form.Control required type="tel" inputMode="tel" disabled={!isAdmin} value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="9876543210 or +919876543210" />
-              <Form.Text className="text-muted">Enter an Indian mobile number, with or without +91.</Form.Text>
+              <div className="input-group"><span className="input-group-text">+91</span><Form.Control required type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} disabled={!isAdmin} value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: mobileDigits(event.target.value) })} placeholder="9876543210" title="Enter a 10-digit mobile number starting with 6–9" /></div>
+              <Form.Text className="text-muted">Enter 10 digits starting with 6–9.</Form.Text>
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Designation</Form.Label>
-              <Form.Control value={editForm.designation} onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Finance Controller" />
+              <Form.Control maxLength={120} value={editForm.designation} onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Finance Controller" />
             </Form.Group>
             {isAdmin && editForm.role !== 'director' && <Form.Group className="mb-3" controlId="edit-user-department">
               <Form.Label>Department</Form.Label>

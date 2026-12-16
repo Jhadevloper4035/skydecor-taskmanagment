@@ -3,6 +3,7 @@ import PageMetaData from '@/components/PageTitle'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthStore } from '@/store/authStore'
 import { buildApiUrl } from '@/helpers/apiUrl'
+import { indianMobilePattern, mobileDigits } from '@/helpers/phone'
 import { yupResolver } from '@hookform/resolvers/yup'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -15,7 +16,7 @@ import signInImg from '@/assets/images/sign-in.svg'
 const setupSchema = yup.object({
   name: yup.string().trim().max(120, 'Use at most 120 characters').required('Enter your name'),
   email: yup.string().trim().email('Enter a valid email address').max(254).required('Enter your email address'),
-  phone: yup.string().trim().max(40, 'Use at most 40 characters').required('Enter your mobile number'),
+  phone: yup.string().required('Enter your mobile number').matches(indianMobilePattern, 'Enter a valid 10-digit mobile number starting with 6–9'),
   password: yup.string().min(8, 'Use at least 8 characters').max(128, 'Use at most 128 characters').required('Create a password'),
   setupSecret: yup.string().max(1024).required('Enter the setup secret'),
 })
@@ -53,7 +54,7 @@ const SetupAdmin = () => {
 
   const createAdmin = handleSubmit(async (values) => {
     try {
-      await setupAdmin(values)
+      await setupAdmin({ ...values, phone: `+91${values.phone}` })
       navigate('/users')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to create the account. Please try again.')
@@ -83,7 +84,7 @@ const SetupAdmin = () => {
           : <Form onSubmit={createAdmin} noValidate>
             <div className="setup-admin-fields">
               <Form.Group controlId="setup-name"><Form.Label>Full name</Form.Label><Form.Control {...register('name')} autoComplete="name" placeholder="Enter your full name" isInvalid={!!errors.name} /><Form.Control.Feedback type="invalid">{errors.name?.message}</Form.Control.Feedback></Form.Group>
-              <Form.Group controlId="setup-phone"><Form.Label>Mobile number</Form.Label><Form.Control {...register('phone')} type="tel" autoComplete="tel" placeholder="9876543210 or +919876543210" isInvalid={!!errors.phone} /><Form.Control.Feedback type="invalid">{errors.phone?.message}</Form.Control.Feedback></Form.Group>
+              <Form.Group controlId="setup-phone"><Form.Label>Mobile number</Form.Label><div className="input-group"><span className="input-group-text">+91</span><Form.Control {...register('phone')} type="tel" inputMode="numeric" maxLength={10} autoComplete="tel-national" onInput={(event) => { event.currentTarget.value = mobileDigits(event.currentTarget.value) }} placeholder="9876543210" isInvalid={!!errors.phone} /><Form.Control.Feedback type="invalid">{errors.phone?.message}</Form.Control.Feedback></div><Form.Text>Enter 10 digits starting with 6–9.</Form.Text></Form.Group>
               <Form.Group controlId="setup-email" className="setup-admin-full"><Form.Label>Email address</Form.Label><Form.Control {...register('email')} type="email" autoComplete="email" placeholder="you@company.com" isInvalid={!!errors.email} /><Form.Control.Feedback type="invalid">{errors.email?.message}</Form.Control.Feedback></Form.Group>
               <Form.Group controlId="setup-password" className="setup-admin-full"><Form.Label>Password</Form.Label><div className="setup-admin-password"><Form.Control {...register('password')} type={showPassword ? 'text' : 'password'} autoComplete="new-password" placeholder="Create a password" isInvalid={!!errors.password} aria-describedby="setup-password-help" /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}><IconifyIcon icon={showPassword ? 'bi:eye-slash' : 'bi:eye'} /></button><Form.Control.Feedback type="invalid">{errors.password?.message}</Form.Control.Feedback></div><Form.Text id="setup-password-help">Use at least 8 characters. Choose a password you don’t use elsewhere.</Form.Text></Form.Group>
             </div>

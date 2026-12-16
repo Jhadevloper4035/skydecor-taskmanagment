@@ -3,6 +3,7 @@ import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
 import { apiFetch } from '@/helpers/api'
+import { indianMobilePattern, mobileDigits } from '@/helpers/phone'
 import { type CreateUserPayload, useUserManagementStore } from '@/store/userManagementStore'
 import { useAuthStore } from '@/store/authStore'
 import type { UserType } from '@/types/auth'
@@ -81,7 +82,7 @@ const CreateUserPage = () => {
     if (!userId || !token || !canManageUsers) return
     apiFetch<{ data: UserType }>(`/users/${userId}`, { token }).then(({ data }) => {
       setOriginalUser(data)
-      setForm({ ...emptyForm, name: data.name, email: data.email, phone: data.phone || '', designation: data.designation || '', role: data.role, manager: data.manager || '', department: data.department || '', additionalDirectors: data.additionalDirectors || [], status: data.status, timezone: data.timezone || 'UTC' })
+      setForm({ ...emptyForm, name: data.name, email: data.email, phone: mobileDigits(data.phone || ''), designation: data.designation || '', role: data.role, manager: data.manager || '', department: data.department || '', additionalDirectors: data.additionalDirectors || [], status: data.status, timezone: data.timezone || 'UTC' })
     }).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load user'))
   }, [userId, token, canManageUsers])
 
@@ -89,13 +90,25 @@ const CreateUserPage = () => {
     event.preventDefault()
     setError('')
 
+    if (!form.name.trim() || !indianMobilePattern.test(form.phone)) {
+      setError(!form.name.trim() ? 'Enter a valid name' : 'Enter a valid 10-digit Indian mobile number starting with 6–9')
+      return
+    }
+
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: form.timezone })
+    } catch {
+      setError('Select a valid timezone')
+      return
+    }
+
     setSaving(true)
     try {
       const payload: CreateUserPayload = {
         ...form,
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
-        phone: form.phone.trim(),
+        phone: `+91${form.phone}`,
         manager: form.manager || undefined,
         department: form.department || undefined,
         reportingTo: undefined,
@@ -181,26 +194,26 @@ const CreateUserPage = () => {
               <Col md={6}>
                 <Form.Group controlId="create-user-name">
                   <Form.Label>Name</Form.Label>
-                  <Form.Control required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+                  <Form.Control required maxLength={120} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
                 </Form.Group>
               </Col>
               <Col md={6}>
                 <Form.Group controlId="create-user-designation">
                   <Form.Label>Designation</Form.Label>
-                  <Form.Control value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} placeholder="e.g. Finance Controller" />
+                  <Form.Control maxLength={120} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} placeholder="e.g. Finance Controller" />
                 </Form.Group>
               </Col>
               <Col md={6}>
                 <Form.Group controlId="create-user-email">
                   <Form.Label>Email</Form.Label>
-                  <Form.Control required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
+                  <Form.Control required type="email" maxLength={254} value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
                 </Form.Group>
               </Col>
               <Col md={6}>
                 <Form.Group controlId="create-user-phone">
                   <Form.Label>Mobile Number</Form.Label>
-                  <Form.Control required type="tel" inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="9876543210 or +919876543210" />
-                  <Form.Text className="text-muted">Enter an Indian mobile number, with or without +91.</Form.Text>
+                  <div className="input-group"><span className="input-group-text">+91</span><Form.Control required type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} value={form.phone} onChange={(event) => setForm({ ...form, phone: mobileDigits(event.target.value) })} placeholder="9876543210" title="Enter a 10-digit mobile number starting with 6–9" /></div>
+                  <Form.Text className="text-muted">Enter 10 digits starting with 6–9.</Form.Text>
                 </Form.Group>
               </Col>
               <Col md={6}>
@@ -214,7 +227,7 @@ const CreateUserPage = () => {
               <Col md={6}>
                 <Form.Group controlId="create-user-timezone">
                   <Form.Label>Timezone</Form.Label>
-                  <Form.Control value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} />
+                  <Form.Control required maxLength={100} value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} />
                 </Form.Group>
               </Col>
               {form.role === 'manager' && canManageUsers && (
