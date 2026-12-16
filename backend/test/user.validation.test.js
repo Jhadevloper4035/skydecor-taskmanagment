@@ -11,6 +11,7 @@ import { User } from '../src/models/user.model.js';
 import { createAccessToken } from '../src/services/token.service.js';
 import { createUserValidation, firstValidationError, updateUserValidation } from '../src/validators/user.validation.js';
 import { errorHandler } from '../src/middleware/error.middleware.js';
+import { env } from '../src/config/env.js';
 
 async function validate(chains, data, params = {}) {
   const req = { body: data, params };
@@ -74,5 +75,53 @@ test('user and authentication routes reject invalid input without exposing submi
     Role.exists = original.roleExists;
     BlockedToken.exists = original.blockedExists;
     RateLimit.findOneAndUpdate = original.rate;
+  }
+});
+
+test('superadmin can create other account types when an admin already exists', async () => {
+  const { AuditLog } = await import('../src/models/audit-log.model.js');
+  const original = { userFind: User.findById, userCreate: User.create, userExists: User.exists, roleExists: Role.exists, blockedExists: BlockedToken.exists, auditCreate: AuditLog.create };
+  const actorId = new mongoose.Types.ObjectId().toString();
+  let actorRole = 'superadmin';
+  const emailEnabled = env.email.enabled;
+  env.email.enabled = false;
+  User.findById = () => ({ select: async () => ({ _id: actorId, role: actorRole, status: 'active' }) });
+  BlockedToken.exists = async () => false;
+  Role.exists = async ({ name }) => ['sales', 'admin'].includes(name);
+  User.exists = async () => ({ _id: new mongoose.Types.ObjectId() });
+  User.create = async (data) => ({ _id: new mongoose.Types.ObjectId(), ...data });
+  AuditLog.create = async (entries) => entries;
+  const app = express();
+  app.use(express.json());
+  app.use('/api/users', userRouter);
+  app.use(errorHandler);
+  const server = await new Promise((resolve, reject) => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    listener.once('error', reject);
+  });
+  const token = createAccessToken({ id: actorId, role: 'superadmin' });
+  const request = (role) => fetch(`http://127.0.0.1:${server.address().port}/api/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'Test User', email: 'user@example.com', phone: '+919876543210', role, status: 'active', timezone: 'UTC', additionalDirectors: [] }),
+  });
+  try {
+    const created = await request('sales');
+    assert.equal(created.status, 201);
+    assert.equal((await created.json()).data.role, 'sales');
+    const duplicate = await request('admin');
+    assert.equal(duplicate.status, 400);
+    assert.match((await duplicate.json()).error.message, /only one admin/i);
+    actorRole = 'manager';
+    assert.equal((await request('sales')).status, 403);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    User.findById = original.userFind;
+    User.create = original.userCreate;
+    User.exists = original.userExists;
+    Role.exists = original.roleExists;
+    BlockedToken.exists = original.blockedExists;
+    AuditLog.create = original.auditCreate;
+    env.email.enabled = emailEnabled;
   }
 });

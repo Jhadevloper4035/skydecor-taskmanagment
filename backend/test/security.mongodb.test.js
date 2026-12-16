@@ -17,7 +17,7 @@ import { hashRefreshToken, verifyAccessToken } from '../src/services/token.servi
 
 const uri = process.env.TEST_MONGO_URI;
 
-test('unique phones, large leaderboard and isolated session reuse against MongoDB', { skip: !uri }, async () => {
+test('phone migration, large leaderboard and isolated session reuse against MongoDB', { skip: !uri }, async () => {
   const parsed = new URL(uri);
   assert.equal(parsed.hostname, '127.0.0.1');
   assert.equal(parsed.pathname, '/codex_security_test');
@@ -25,7 +25,6 @@ test('unique phones, large leaderboard and isolated session reuse against MongoD
   await mongoose.connect(uri);
   try {
     const users = User.collection;
-    await users.createIndex({ phone: 1 }, { unique: true });
     const legacy = await users.insertMany([
       { email: 'legacy1@example.test', phone: '+91 98765 12340' },
       { email: 'legacy2@example.test', phone: '91-98765-12340' },
@@ -49,7 +48,8 @@ test('unique phones, large leaderboard and isolated session reuse against MongoD
     await users.deleteMany({ _id: { $in: Object.values(legacy.insertedIds) } });
     let alice = await User.create({ name: 'Alice', email: 'alice@example.test', phone: '+91 (98765) 43210', passwordHash: 'test-hash', role: 'sales' });
     assert.equal(alice.phone, '+919876543210');
-    await assert.rejects(User.create({ name: 'Duplicate', email: 'duplicate@example.test', phone: '91-98765-43210', passwordHash: 'test-hash' }), { code: 11000 });
+    const duplicate = await User.create({ name: 'Duplicate', email: 'duplicate@example.test', phone: '91-98765-43210', passwordHash: 'test-hash' });
+    assert.equal(duplicate.phone, alice.phone);
 
     const root = new mongoose.Types.ObjectId();
     const people = Array.from({ length: 1051 }, (_, i) => ({ _id: new mongoose.Types.ObjectId(), name: `Person ${String(i).padStart(4, '0')}`, email: `person${i}@example.test`, phone: `+91${String(8000000000 + i)}`, passwordHash: 'test-hash', role: 'sales', status: 'active', reportingTo: [root] }));

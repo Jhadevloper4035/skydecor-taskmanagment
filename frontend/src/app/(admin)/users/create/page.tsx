@@ -51,6 +51,7 @@ const CreateUserPage = () => {
   const [departments, setDepartments] = useState<{ _id: string; name: string; code: string }[]>([])
   const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
   const isSuperadmin = user?.role === 'superadmin'
+  const adminAlreadyExists = users.some((item) => item.role === 'admin' && item._id !== userId)
   const canManageUsers = isAdmin || isSuperadmin
   const pageTitle = userId ? 'Edit User' : 'Create User'
   const reportingRole = form.role === 'manager' ? 'director' : form.role === 'team-lead' ? 'manager' : 'team-lead'
@@ -90,6 +91,10 @@ const CreateUserPage = () => {
     event.preventDefault()
     setError('')
 
+    if (!userId && form.role === 'admin' && adminAlreadyExists) {
+      setError('An admin account already exists. Select another account type.')
+      return
+    }
     if (!form.name.trim() || !indianMobilePattern.test(form.phone)) {
       setError(!form.name.trim() ? 'Enter a valid name' : 'Enter a valid 10-digit Indian mobile number starting with 6–9')
       return
@@ -166,8 +171,9 @@ const CreateUserPage = () => {
                   }}>
                     <option value="">Select user type</option>
                     {originalUser && !roles.some((role) => role.name === originalUser.role) && <option value={originalUser.role}>{roleLabel(originalUser.role)} (existing)</option>}
-                    {roles.filter((role) => role.name !== 'superadmin' && (role.name !== 'admin' || isSuperadmin || originalUser?.role === 'admin')).map((role) => <option key={role._id} value={role.name}>{role.label}</option>)}
+                    {roles.filter((role) => role.name !== 'superadmin' && (role.name !== 'admin' || isSuperadmin || originalUser?.role === 'admin')).map((role) => <option key={role._id} value={role.name} disabled={!userId && role.name === 'admin' && adminAlreadyExists}>{role.label}{!userId && role.name === 'admin' && adminAlreadyExists ? ' (already exists)' : ''}</option>)}
                   </Form.Select>
+                  {!userId && isSuperadmin && adminAlreadyExists && <Form.Text className="text-muted">One admin account already exists. You can create users with other account types.</Form.Text>}
                 </Form.Group>
               </Col>
               {canSelectReportingUser && (

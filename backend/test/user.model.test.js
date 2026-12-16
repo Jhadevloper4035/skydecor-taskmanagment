@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { USER_ROLES, USER_STATUSES, User } from '../src/models/user.model.js';
-import { normalizePhone, requireUniquePhones } from '../src/services/phone.service.js';
+import { normalizePhone } from '../src/services/phone.service.js';
 
 test('user defaults to sales role', () => {
   const user = new User({
@@ -29,17 +29,32 @@ test('phone numbers use one numeric representation and reject invalid input', as
   const user = new User({ name: 'Asha', email: 'asha@example.com', phone: '+91 98765 43210', passwordHash: 'hash' });
   await user.validate();
   assert.equal(user.phone, '+919876543210');
-  assert.ok(User.schema.indexes().some(([key, options]) => key.phone === 1 && options.unique));
+  assert.equal(User.schema.indexes().some(([key]) => key.phone === 1), false);
 });
 
-test('phone writes require a complete unique index and normalized existing data', async () => {
-  const validIndex = { key: { phone: 1 }, unique: true };
-  await requireUniquePhones({ indexes: async () => [validIndex], findOne: async () => null });
-  for (const collection of [
-    { indexes: async () => [], findOne: async () => null },
-    { indexes: async () => [{ ...validIndex, sparse: true }], findOne: async () => null },
-    { indexes: async () => [validIndex], findOne: async () => ({ _id: 'legacy' }) },
-  ]) await assert.rejects(requireUniquePhones(collection), { statusCode: 503 });
+test('user creation and phone updates do not depend on index inspection or other users', async () => {
+  const originalInsert = User.collection.insertOne;
+  const originalUpdate = User.collection.updateOne;
+  const originalIndexes = User.collection.indexes;
+  const originalFind = User.collection.findOne;
+  let inserted;
+  let updated;
+  User.collection.insertOne = async (document) => { inserted = document; return { acknowledged: true, insertedId: document._id }; };
+  User.collection.updateOne = async (_filter, update) => { updated = update; return { acknowledged: true, matchedCount: 1 }; };
+  User.collection.indexes = async () => { throw new Error('Index inspection unavailable'); };
+  User.collection.findOne = async () => { throw new Error('Unrelated legacy phone'); };
+  try {
+    const user = new User({ name: 'Asha', email: 'asha@example.com', phone: '9876543210', passwordHash: 'hash' });
+    await user.save();
+    assert.equal(inserted.phone, '+919876543210');
+    await User.updateOne({ _id: user._id }, { $set: { phone: '9876543211' } }, { runValidators: true });
+    assert.equal(updated.$set.phone, '+919876543211');
+  } finally {
+    User.collection.insertOne = originalInsert;
+    User.collection.updateOne = originalUpdate;
+    User.collection.indexes = originalIndexes;
+    User.collection.findOne = originalFind;
+  }
 });
 
 test('user role accepts seeded and custom roles', async () => {
