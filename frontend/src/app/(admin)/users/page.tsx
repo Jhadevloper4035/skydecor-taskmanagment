@@ -343,43 +343,43 @@ const UsersPage = () => {
               </div>
             </div>
             <Row className="g-3 align-items-end">
-              <Col md={6} xl={4}>
+              <Col sm={6} xl={4}>
                 <Form.Label htmlFor="user-search">Search users</Form.Label>
                 <InputGroup>
                   <InputGroup.Text><IconifyIcon icon="bx:search" /></InputGroup.Text>
                   <Form.Control id="user-search" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Name, email, mobile, or role" />
                 </InputGroup>
               </Col>
-              <Col sm={6} md={6} xl={2}>
+              <Col sm={6} xl={4}>
                 <Form.Label htmlFor="department-filter">Department</Form.Label>
-                <Form.Select id="department-filter" value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}>
+                <Form.Select id="department-filter" style={{ minWidth: 0 }} value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}>
                   <option value="">All departments</option>
                   {departments.map((department) => (
                     <option value={department._id} key={department._id}>{department.name} ({department.code})</option>
                   ))}
                 </Form.Select>
               </Col>
-              <Col sm={6} md={6} xl={2}>
+              <Col sm={6} xl={4}>
                 <Form.Label htmlFor="manager-filter">Manager</Form.Label>
-                <Form.Select id="manager-filter" value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
+                <Form.Select id="manager-filter" style={{ minWidth: 0 }} value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}>
                   <option value="">All managers</option>
                   {managerOptions.map((manager) => (
                     <option value={manager._id} key={manager._id}>{manager.name}</option>
                   ))}
                 </Form.Select>
               </Col>
-              <Col sm={6} md={6} xl={2}>
+              <Col sm={6} xl={4}>
                 <Form.Label htmlFor="role-filter">Group</Form.Label>
-                <Form.Select id="role-filter" value={roleFilter} onChange={(event) => setDirectoryGroup(event.target.value)}>
+                <Form.Select id="role-filter" style={{ minWidth: 0 }} value={roleFilter} onChange={(event) => setDirectoryGroup(event.target.value)}>
                   <option value="">All users</option>
                   <option value="director">Directors</option>
                   <option value="manager">Managers</option>
                   <option value="team-lead">Team leads</option>
                 </Form.Select>
               </Col>
-              <Col sm={6} md={6} xl={2}>
+              <Col sm={6} xl={4}>
                 <Form.Label htmlFor="status-filter">Status</Form.Label>
-                <Form.Select id="status-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                <Form.Select id="status-filter" style={{ minWidth: 0 }} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                   <option value="">All statuses</option>
                   {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
                 </Form.Select>
