@@ -9,8 +9,9 @@ import { useAuthStore } from '@/store/authStore'
 import type { UserType } from '@/types/auth'
 import { FormEvent, useEffect, useState } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'react-toastify'
+import ReactSelect from 'react-select'
 
 const privilegedRoles = ['admin']
 const nonReportingRoles = [...privilegedRoles, 'director']
@@ -47,6 +48,8 @@ const CreateUserPage = () => {
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [teamMember, setTeamMember] = useState<string>('')
+  const [teamSaving, setTeamSaving] = useState(false)
   const [rolesLoading, setRolesLoading] = useState(true)
   const [departments, setDepartments] = useState<{ _id: string; name: string; code: string }[]>([])
   const isAdmin = ['admin', 'superadmin'].includes(user?.role || '')
@@ -58,6 +61,13 @@ const CreateUserPage = () => {
   const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
   const reportingLabel = form.role === 'manager' ? 'Reporting Director' : form.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'
   const canSelectReportingUser = canManageUsers && Boolean(form.role) && !nonReportingRoles.includes(form.role)
+  const reportingOptions = users
+    .filter((person) => person._id !== userId && (person.status === 'active' || form.reportingTo?.includes(person._id)))
+    .map((person) => ({ value: person._id, label: `${person.name} (${roleLabel(person.role)})${person.status !== 'active' ? ' (inactive)' : ''}`, isDisabled: person.status !== 'active' }))
+  const directReports = users.filter((person) => person._id !== userId && (person.reportingTo ?? [person.manager, ...(person.additionalDirectors || [])].filter(Boolean)).includes(userId || ''))
+  const teamOptions = users.filter((person) => person.status === 'active' && person._id !== userId && !['admin', 'superadmin'].includes(person.role) && !directReports.some((member) => member._id === person._id)).map((person) => ({ value: person._id, label: `${person.name} (${roleLabel(person.role)})` }))
+  const missingReports = (form.reportingTo || []).filter((id) => !users.some((person) => person._id === id))
+  reportingOptions.push(...missingReports.map((id) => ({ value: id, label: 'Previously assigned person (unavailable)', isDisabled: true })))
 
   useEffect(() => {
     if (!canManageUsers) return
@@ -83,7 +93,7 @@ const CreateUserPage = () => {
     if (!userId || !token || !canManageUsers) return
     apiFetch<{ data: UserType }>(`/users/${userId}`, { token }).then(({ data }) => {
       setOriginalUser(data)
-      setForm({ ...emptyForm, name: data.name, email: data.email, phone: mobileDigits(data.phone || ''), designation: data.designation || '', role: data.role, manager: data.manager || '', department: data.department || '', additionalDirectors: data.additionalDirectors || [], status: data.status, timezone: data.timezone || 'UTC' })
+      setForm({ ...emptyForm, name: data.name, email: data.email, phone: mobileDigits(data.phone || ''), designation: data.designation || '', role: data.role, manager: data.manager || '', department: data.department || '', additionalDirectors: data.additionalDirectors || [], reportingTo: data.reportingTo ?? [data.manager, ...(data.additionalDirectors || [])].filter((id): id is string => Boolean(id)), status: data.status, timezone: data.timezone || 'UTC' })
     }).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load user'))
   }, [userId, token, canManageUsers])
 
@@ -107,6 +117,18 @@ const CreateUserPage = () => {
       return
     }
 
+    const originalReports = originalUser?.reportingTo ?? [originalUser?.manager, ...(originalUser?.additionalDirectors || [])].filter((id): id is string => Boolean(id))
+    const reportingChanged = JSON.stringify([...(form.reportingTo || [])].sort()) !== JSON.stringify([...originalReports].sort())
+    const requiredReports = [form.manager, ...(form.additionalDirectors || [])].filter((id): id is string => Boolean(id))
+    if (userId && reportingChanged && (form.reportingTo || []).length > 10) {
+      setError('Select at most 10 reporting people.')
+      return
+    }
+    if (userId && reportingChanged && requiredReports.some((id) => !form.reportingTo?.includes(id))) {
+      setError('Reports to must include the primary reporting person and any additional directors.')
+      return
+    }
+
     setSaving(true)
     try {
       const payload: CreateUserPayload = {
@@ -120,7 +142,7 @@ const CreateUserPage = () => {
       }
       if (userId) {
         if (!originalUser) throw new Error('User details have not loaded')
-        await updateUserInStore(userId, { name: payload.name, email: payload.email, phone: payload.phone, designation: payload.designation, ...(payload.role !== originalUser.role ? { role: payload.role } : {}), ...(payload.manager !== (originalUser.manager || undefined) ? { manager: payload.manager || null } : {}), additionalDirectors: payload.additionalDirectors, status: payload.status, timezone: payload.timezone, ...(payload.department !== (originalUser.department || undefined) ? { department: payload.department || null } : {}) })
+        await updateUserInStore(userId, { ...(reportingChanged ? { reportingTo: form.reportingTo || [] } : {}), name: payload.name, email: payload.email, phone: payload.phone, designation: payload.designation, ...(payload.role !== originalUser.role ? { role: payload.role } : {}), ...(payload.manager !== (originalUser.manager || undefined) ? { manager: payload.manager || null } : {}), additionalDirectors: payload.additionalDirectors, status: payload.status, timezone: payload.timezone, ...(payload.department !== (originalUser.department || undefined) ? { department: payload.department || null } : {}) })
         toast.success('User updated successfully')
         navigate('/users')
         return
@@ -133,6 +155,30 @@ const CreateUserPage = () => {
       toast.error(e instanceof Error ? e.message : userId ? 'Unable to update user' : 'Unable to create user')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const changeTeamMember = async (member: UserType, add: boolean) => {
+    if (!userId) return
+    const reports = member.reportingTo ?? [member.manager, ...(member.additionalDirectors || [])].filter((id): id is string => Boolean(id))
+    if (!add && member.manager === userId && ['manager', 'team-lead'].includes(member.role)) {
+      toast.error('Change this person’s primary reporting person in their edit page before removing them.')
+      return
+    }
+    const reportingTo = add ? [...new Set([...reports, userId])] : reports.filter((id) => id !== userId)
+    setTeamSaving(true)
+    try {
+      await updateUserInStore(member._id, {
+        reportingTo,
+        ...(!add && member.manager === userId ? { manager: null } : {}),
+        ...(!add && member.additionalDirectors?.includes(userId) ? { additionalDirectors: member.additionalDirectors.filter((id) => id !== userId) } : {}),
+      })
+      setTeamMember('')
+      toast.success(add ? 'Team member added' : 'Team member removed')
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'Unable to update team member')
+    } finally {
+      setTeamSaving(false)
     }
   }
 
@@ -158,6 +204,33 @@ const CreateUserPage = () => {
             </div>
           </div>
           {error && <Alert variant="danger">{error}</Alert>}
+          {userId && originalUser?._id === userId && (
+            <div className="border rounded p-3 mb-4">
+              <h5>Direct team</h5>
+              <p className="text-muted">Changes to this team are saved immediately. Members are notified when their reporting relationships change.</p>
+              <div className="d-flex flex-wrap gap-2 align-items-start mb-3">
+                <div className="flex-grow-1" style={{ minWidth: 220 }}>
+                  <ReactSelect
+                    inputId="add-team-member"
+                    aria-label="Select a team member"
+                    options={teamOptions}
+                    value={teamOptions.find((option) => option.value === teamMember) || null}
+                    onChange={(option) => setTeamMember(option?.value || '')}
+                    placeholder="Select a person to add"
+                    isDisabled={teamSaving || originalUser.status !== 'active'}
+                  />
+                </div>
+                <Button type="button" disabled={!teamMember || teamSaving || originalUser.status !== 'active'} onClick={() => { const member = users.find((person) => person._id === teamMember); if (member) void changeTeamMember(member, true) }}>Add member</Button>
+              </div>
+              {originalUser.status !== 'active' && <p className="text-muted">Activate this user before adding team members.</p>}
+              {directReports.length ? directReports.map((member) => (
+                <div key={member._id} className="d-flex flex-wrap align-items-center justify-content-between gap-2 border-top py-2">
+                  <span>{member.name} <span className="text-muted">({roleLabel(member.role)}{member.status !== 'active' ? ', inactive' : ''})</span></span>
+                  <div className="d-flex gap-2"><Link to={`/users/${member._id}/edit`} className="btn btn-sm btn-outline-secondary">Edit</Link><Button type="button" size="sm" variant="outline-danger" disabled={teamSaving} onClick={() => void changeTeamMember(member, false)}>Remove</Button></div>
+                </div>
+              )) : <p className="text-muted mb-0">No direct team members.</p>}
+            </div>
+          )}
           <Form onSubmit={createUser}>
             <Row className="g-3">
               <Col xs={12}>
@@ -167,7 +240,7 @@ const CreateUserPage = () => {
                 <Form.Group controlId="create-user-role">
                   <Form.Label>Account type</Form.Label>
                   <Form.Select required value={form.role} disabled={rolesLoading || originalUser?.role === 'admin'} onChange={(event) => {
-                    setForm({ ...form, role: event.target.value as UserType['role'], manager: '', department: ['admin', 'director'].includes(event.target.value) ? '' : form.department, additionalDirectors: [], reportingTo: [] })
+                    setForm({ ...form, role: event.target.value as UserType['role'], manager: '', department: ['admin', 'director'].includes(event.target.value) ? '' : form.department, additionalDirectors: [], reportingTo: (form.reportingTo || []).filter((id) => id !== form.manager && !form.additionalDirectors?.includes(id)) })
                   }}>
                     <option value="">Select user type</option>
                     {originalUser && !roles.some((role) => role.name === originalUser.role) && <option value={originalUser.role}>{roleLabel(originalUser.role)} (existing)</option>}
@@ -180,10 +253,31 @@ const CreateUserPage = () => {
                 <Col md={6}>
                   <Form.Group controlId="create-user-manager">
                     <Form.Label>{reportingLabel}</Form.Label>
-                    <Form.Select required value={form.manager} onChange={(event) => setForm({ ...form, manager: event.target.value, reportingTo: [] })}>
+                    <Form.Select required={!userId} value={form.manager} onChange={(event) => {
+                      const manager = event.target.value
+                      const reports = (form.reportingTo || []).filter((id) => id !== form.manager || form.additionalDirectors?.includes(id))
+                      setForm({ ...form, manager, reportingTo: [...new Set([...reports, ...(manager ? [manager] : [])])] })
+                    }}>
                       <option value="">Select {reportingRole === 'team-lead' ? 'a team lead' : `a ${reportingRole}`}</option>
+                      {form.manager && !reportingUsers.some((person) => person._id === form.manager) && <option value={form.manager}>{users.find((person) => person._id === form.manager)?.name || 'Previously assigned person'} (unavailable)</option>}
                       {reportingUsers.filter((reportingUser) => reportingUser._id !== userId).map((reportingUser) => <option key={reportingUser._id} value={reportingUser._id}>{reportingUser.name}</option>)}
                     </Form.Select>
+                  </Form.Group>
+                </Col>
+              )}
+              {userId && !privilegedRoles.includes(form.role) && (
+                <Col xs={12}>
+                  <Form.Group controlId="edit-user-reporting-to">
+                    <Form.Label>Reports to</Form.Label>
+                    <ReactSelect
+                      inputId="edit-user-reporting-to"
+                      isMulti
+                      options={reportingOptions}
+                      value={reportingOptions.filter((option) => form.reportingTo?.includes(option.value))}
+                      onChange={(selected) => setForm({ ...form, reportingTo: selected.map((option) => option.value) })}
+                      placeholder="Select reporting people"
+                    />
+                    <Form.Text className="text-muted">Include the primary reporting person and additional directors. You can select up to 10 active people.</Form.Text>
                   </Form.Group>
                 </Col>
               )}
@@ -243,7 +337,11 @@ const CreateUserPage = () => {
                     <Form.Select
                       multiple
                       value={form.additionalDirectors || []}
-                      onChange={(event) => setForm({ ...form, additionalDirectors: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>
+                      onChange={(event) => {
+                        const additionalDirectors = Array.from(event.currentTarget.selectedOptions, (option) => option.value)
+                        const reports = (form.reportingTo || []).filter((id) => !form.additionalDirectors?.includes(id) || id === form.manager)
+                        setForm({ ...form, additionalDirectors, reportingTo: [...new Set([...reports, ...additionalDirectors])] })
+                      }}>
                       {reportingUsers.filter((director) => director._id !== form.manager).map((director) => <option key={director._id} value={director._id}>{director.name}</option>)}
                     </Form.Select>
                     <Form.Text className="text-muted">Optional additional directors who should see this manager&apos;s reporting branch.</Form.Text>
@@ -253,7 +351,7 @@ const CreateUserPage = () => {
             </Row>
 
             <div className="d-flex justify-content-end mt-4">
-              <Button type="submit" disabled={loading || saving || rolesLoading || Boolean(userId && !originalUser)}>
+              <Button type="submit" disabled={loading || saving || rolesLoading || Boolean(userId && originalUser?._id !== userId)}>
                 <IconifyIcon icon="bx:user-plus" className="me-1" />
                 {saving ? 'Saving...' : pageTitle}
               </Button>

@@ -19,7 +19,7 @@ type PersonNodeData = {
 type PersonNode = Node<PersonNodeData, 'person'>
 
 const roleLabel = (role: string) => role === 'team-lead' ? 'Team Lead' : role === 'admin' ? 'Admin' : role || 'Team Member'
-const reportingParents = (person: UserType): string[] => (person.reportingTo?.length
+const reportingParents = (person: UserType): string[] => (person.reportingTo !== undefined
   ? person.reportingTo
   : [person.manager, ...(person.additionalDirectors || [])]).filter((id): id is string => Boolean(id))
 

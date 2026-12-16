@@ -65,7 +65,7 @@ function nextRetryAt(attempts, now) {
 function notificationEmail(notification) {
   const metadata = notification.metadata || {};
   const type = String(metadata.type || '');
-  const category = type.startsWith('task.') ? 'task' : (type.startsWith('meeting.') || type.startsWith('project.meeting.')) ? 'meeting' : null;
+  const category = type.startsWith('task.') ? 'task' : (type.startsWith('meeting.') || type.startsWith('project.meeting.')) ? 'meeting' : type === 'user.reporting-changed' ? 'user' : null;
   if (!category) return null;
   const validId = (value) => /^[a-f\d]{24}$/i.test(String(value || ''));
   let path = '/notifications';

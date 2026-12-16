@@ -992,3 +992,80 @@ test('prevents a team lead from receiving more than 20 team members', async () =
   assert.equal(response.statusCode, 400);
   assert.equal(response.body.error.message, 'A team lead can have at most 20 direct reports');
 });
+
+test('admin and superadmin can change reporting people, while inactive users and cycles are rejected', async () => {
+  const userId = new mongoose.Types.ObjectId().toString();
+  const activeId = new mongoose.Types.ObjectId().toString();
+  const inactiveId = new mongoose.Types.ObjectId().toString();
+  const descendantId = new mongoose.Types.ObjectId().toString();
+  User.findById = async () => ({ _id: userId, role: 'sales', reportingTo: [] });
+  User.find = (filter) => ({
+    select() { return this; },
+    limit: async () => {
+      if (filter._id) return filter._id.$in.filter((id) => id !== inactiveId).map((_id) => ({ _id }));
+      return String(filter.$or[0].reportingTo) === userId ? [{ _id: descendantId }] : [];
+    },
+  });
+  User.findByIdAndUpdate = async (_id, update) => ({ _id, ...update });
+  for (const role of ['admin', 'superadmin']) {
+    const request = { user: { _id: new mongoose.Types.ObjectId(), role }, params: { id: userId } };
+    const allowed = res();
+    await updateUser({ ...request, body: { reportingTo: [activeId] } }, allowed);
+    assert.equal(allowed.statusCode, 200);
+    assert.deepEqual(allowed.body.data.reportingTo, [activeId]);
+    for (const id of [inactiveId, descendantId]) {
+      const rejected = res();
+      await updateUser({ ...request, body: { reportingTo: [id] } }, rejected);
+      assert.equal(rejected.statusCode, 400);
+    }
+  }
+});
+
+
+test('changing a primary manager is validated even when reporting relationships are supplied', async () => {
+  const userId = new mongoose.Types.ObjectId().toString();
+  const managerId = new mongoose.Types.ObjectId().toString();
+  User.findById = async () => ({ _id: userId, role: 'sales', reportingTo: [] });
+  User.find = (filter) => ({
+    select() { return this; },
+    limit: async () => filter._id ? [{ _id: managerId }] : [],
+  });
+  User.findOne = async () => null;
+  const response = res();
+  await updateUser({ user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, params: { id: userId }, body: { manager: managerId, reportingTo: [managerId] } }, response);
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body.error.message, /active team lead/i);
+});
+
+test('reporting changes notify the affected user with added and removed people', async () => {
+  const { Notification } = await import('../src/models/notification.model.js');
+  const previousState = mongoose.connection.readyState;
+  const originalNotificationUpdate = Notification.updateOne;
+  const userId = new mongoose.Types.ObjectId().toString();
+  const previousId = new mongoose.Types.ObjectId().toString();
+  const nextId = new mongoose.Types.ObjectId().toString();
+  let notification;
+  User.findById = async () => ({ _id: userId, role: 'sales', reportingTo: [previousId] });
+  User.find = (filter) => ({
+    select(field) {
+      if (field === 'name') return Promise.resolve([{ _id: previousId, name: 'Previous Manager' }, { _id: nextId, name: 'New Manager' }]);
+      return this;
+    },
+    limit: async () => filter._id ? [{ _id: nextId }] : [],
+  });
+  User.findByIdAndUpdate = async (_id, update) => ({ _id, ...update });
+  Notification.updateOne = async (filter, update) => { notification = { filter, ...update.$setOnInsert }; };
+  mongoose.connection.readyState = 1;
+  try {
+    const response = res();
+    await updateUser({ user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, params: { id: userId }, body: { reportingTo: [nextId] } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(notification.user, userId);
+    assert.match(notification.body, /now report to New Manager/);
+    assert.match(notification.body, /no longer report to Previous Manager/);
+    assert.equal(notification.metadata.type, 'user.reporting-changed');
+  } finally {
+    mongoose.connection.readyState = previousState;
+    Notification.updateOne = originalNotificationUpdate;
+  }
+});

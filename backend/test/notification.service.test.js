@@ -298,3 +298,18 @@ test('unavailable recipients do not block later email deliveries and remain manu
   assert.deepEqual(sent, ['active@example.com']);
   assert.equal(records[100].status, 'sent');
 });
+
+test('reporting change email names the new reporting person', async () => {
+  let message;
+  let calls = 0;
+  User.find = () => ({ select: async () => [{ _id: 'user-1', email: 'person@example.com' }] });
+  Notification.findOneAndUpdate = async () => {
+    calls += 1;
+    return calls === 1 ? { _id: 'delivery', status: 'pending' } : { _id: 'delivery', title: 'Reporting relationship updated', body: 'You now report to New Manager.', metadata: { type: 'user.reporting-changed' }, deliveryAttempts: 1 };
+  };
+  Notification.updateOne = async () => ({});
+  await sendEmailNotifications(['user-1'], { title: 'Reporting relationship updated', body: 'You now report to New Manager.', metadata: { type: 'user.reporting-changed' }, idempotencyKey: 'reporting-change-1' }, { sendMail: async (value) => { message = value; } });
+  assert.match(message.text, /You now report to New Manager/);
+  assert.match(message.html, /Account notification/);
+  assert.match(message.text, /\/notifications/);
+});

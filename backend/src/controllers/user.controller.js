@@ -2,7 +2,7 @@ import { User } from '../models/user.model.js';
 import { Department } from '../models/department.model.js';
 import { descendantIds } from '../services/hierarchy.service.js';
 import { hashPassword } from '../services/password.service.js';
-import { queueWelcomeEmail } from '../services/notification.service.js';
+import { notifyUsers, queueWelcomeEmail } from '../services/notification.service.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { Role } from '../models/role.model.js';
@@ -472,7 +472,7 @@ export async function updateUser(req, res) {
     return res.status(403).json({ error: { message: 'Only administrators can add additional directors' } });
   }
 
-  if (!suppliedReportingTo && (update.manager !== undefined || update.role !== undefined)) {
+  if (update.manager !== undefined || (!suppliedReportingTo && update.role !== undefined)) {
     const managerError = await managerAssignmentError(
       update.manager === undefined ? currentUser.manager : update.manager,
       update.role || currentUser.role,
@@ -494,6 +494,13 @@ export async function updateUser(req, res) {
   if (managerChangeError) {
     return res.status(400).json({ error: { message: managerChangeError } });
   }
+
+  const previousReports = (currentUser.reportingTo === undefined
+    ? [currentUser.manager, ...(currentUser.additionalDirectors || [])]
+    : currentUser.reportingTo).filter(Boolean).map(String);
+  const nextReports = update.reportingTo === undefined ? previousReports : update.reportingTo.map(String);
+  const addedReports = nextReports.filter((id) => !previousReports.includes(id));
+  const removedReports = previousReports.filter((id) => !nextReports.includes(id));
 
   const lockingAccount = update.status !== undefined && update.status !== 'active' && currentUser.status !== update.status;
   const departmentChanged = update.department !== undefined && String(currentUser.department || '') !== String(update.department || '');
@@ -525,6 +532,21 @@ export async function updateUser(req, res) {
   } catch (error) {
     if (error.statusCode === 404) return res.status(404).json({ error: { message: 'User not found' } });
     throw error;
+  }
+
+  if ((addedReports.length || removedReports.length) && mongoose.connection.readyState === 1) {
+    try {
+      const people = await User.find({ _id: { $in: [...addedReports, ...removedReports] } }).select('name');
+      const names = new Map(people.map((person) => [String(person._id), person.name]));
+      const describe = (ids) => ids.map((id) => names.get(id) || 'a reporting person').join(', ');
+      const body = [
+        ...(addedReports.length ? [`You now report to ${describe(addedReports)}.`] : []),
+        ...(removedReports.length ? [`You no longer report to ${describe(removedReports)}.`] : []),
+      ].join(' ');
+      await notifyUsers([user._id], { title: 'Reporting relationship updated', body, metadata: { type: 'user.reporting-changed' }, idempotencyKey: `reporting-change:${randomUUID()}` });
+    } catch {
+      console.error('Unable to send reporting relationship notification');
+    }
   }
 
   return res.json({ data: user });
