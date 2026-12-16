@@ -1,49 +1,26 @@
-import { body, param, validationResult } from 'express-validator';
+import { body, param } from 'express-validator';
 import { USER_STATUSES } from '../models/user.model.js';
 import { normalizePhone } from '../services/phone.service.js';
+import { checkBody, field, isIdList, isObjectId, isOptionalId, isText, validationErrors } from './common.validation.js';
+
+export { firstValidationError } from './common.validation.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const objectIdPattern = /^[a-f\d]{24}$/i;
-const isText = (value, max) => typeof value === 'string' && value.length <= max;
 const isEmail = (value) => isText(value, 254) && emailPattern.test(value.trim());
 const isPassword = (value) => typeof value === 'string' && value.length >= 8 && value.length <= 128;
-const isObjectId = (value) => typeof value === 'string' && objectIdPattern.test(value);
-const isOptionalId = (value) => value === null || value === '' || isObjectId(value);
-const isIdList = (value) => Array.isArray(value) && value.length <= 100 && value.every(isObjectId);
-
-function checkBody() {
-  return body().custom((value) => value !== null && typeof value === 'object' && !Array.isArray(value)).withMessage('Enter valid request data');
-}
-
-function field(name, validate, message, optional = false) {
-  const chain = body(name);
-  if (optional) chain.optional();
-  return chain.custom(validate).withMessage(message);
-}
-
-export function firstValidationError(req) {
-  const result = validationResult(req);
-  return result.isEmpty() ? null : result.array({ onlyFirstError: true })[0].msg;
-}
-
-export function validationErrors(req, res, next) {
-  const message = firstValidationError(req);
-  if (message) return res.status(400).json({ error: { message } });
-  return next();
-}
 
 const userFields = (optional) => [
   checkBody(),
   field('name', (value) => isText(value, 120) && Boolean(value.trim()), 'Enter a valid name', optional),
   field('email', isEmail, 'Enter a valid email address', optional),
-  field('phone', (value) => isText(value, 40) && Boolean(normalizePhone(value)), 'Enter a valid mobile number', optional),
+  field('phone', (value) => isText(value, 40) && Boolean(normalizePhone(value)), 'Enter a valid 10-digit Indian mobile number', optional),
   field('role', (value) => isText(value, 40) && /^[a-z][a-z0-9-]{1,39}$/.test(value.trim().toLowerCase()), 'Select a valid account type', optional),
   field('designation', (value) => isText(value, 120), 'Enter a valid designation', true),
   field('status', (value) => typeof value === 'string' && USER_STATUSES.includes(value), 'Select a valid user status', true),
   field('manager', isOptionalId, 'Select a valid reporting person', true),
   field('department', isOptionalId, 'Select a valid department', true),
-  field('additionalDirectors', isIdList, 'Select valid additional directors', true),
-  field('reportingTo', isIdList, 'Select valid reporting relationships', true),
+  field('additionalDirectors', (value) => isIdList(value), 'Select valid additional directors', true),
+  field('reportingTo', (value) => isIdList(value), 'Select valid reporting relationships', true),
   field('timezone', (value) => {
     if (!isText(value, 100) || !value) return false;
     try { Intl.DateTimeFormat(undefined, { timeZone: value }); return true; } catch { return false; }
@@ -72,6 +49,6 @@ export const refreshTokenValidation = [checkBody(), field('refreshToken', (value
 export const setupAdminValidation = [
   field('name', (value) => isText(value, 120) && Boolean(value.trim()), 'Enter a valid name'),
   field('email', isEmail, 'Enter a valid email address'),
-  field('phone', (value) => isText(value, 40) && Boolean(normalizePhone(value)), 'Enter a valid mobile number'),
+  field('phone', (value) => isText(value, 40) && Boolean(normalizePhone(value)), 'Enter a valid 10-digit Indian mobile number'),
   field('password', isPassword, 'Enter a password of 8 to 128 characters'),
 ];

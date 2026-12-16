@@ -18,6 +18,10 @@ The seed creates default roles, Skydecor users, and laminate task records in Mon
 Run the migration only after its check reports no invalid or duplicate numbers and all application writers are stopped. Do not use the development commands against production.
 Set `SEED_USER_PASSWORD` in `backend/.env.development` before running seed data.
 
+## Request validation
+
+Shared request rules and response handling are in `src/validators/common.validation.js`; user/authentication and work-specific rules are in the adjacent validation files. Routes validate inputs before their controllers perform record-level authorization and business checks. Attachment metadata is still verified by the upload service, and Mongoose validation and database indexes remain necessary for writes outside the API. Add or update validation alongside a route when its accepted request fields change.
+
 `GET /api/tasks` accepts an optional `priority` filter (`Critical`, `High`, `Medium`, or `Low`). Combine it with `assignedTo=me` to list the signed-in user's tasks at that priority. Normal task visibility rules and result limits still apply.
 
 `GET /api/tasks/participants` lists permitted collaborators and viewers: eligible direct-report assignees, plus active directors for directors and active managers for managers. Same-level access does not expand assignee permissions.
@@ -124,9 +128,11 @@ curl http://localhost:4000/health
 The health route returns `200` when MongoDB is connected and `503` when the API is alive but the database is unavailable.
 # Phone number audit
 
+User phone numbers are Indian mobile numbers stored as `+91` followed by 10 digits. The API accepts the 10-digit number with or without the `+91` country code and stores one representation. Phone login accepts either form. The prefix check validates the format; it does not verify that a number is assigned or reachable.
+
 Before enforcing unique normalized phone numbers, run `NODE_ENV=production node scripts/audit-phone-duplicates.js` from `backend` against the intended database. This read-only command reports user IDs with invalid or duplicate normalized numbers; it does not print the phone numbers or modify records. Resolve the reported records and take and verify a production backup before any separately approved migration and unique index creation. Phone login rejects ambiguous matches in the meantime.
 
-Phone creation and changes require the unique phone index and canonical numeric phone records. Before enabling them on an existing database, stop every application writer, take and verify a production backup, and obtain explicit approval for production migration. Run `NODE_ENV=production node scripts/migrate-phone-numbers.js` from `backend` to check for invalid or duplicate user IDs. Resolve every conflict, rerun the check, then run `NODE_ENV=production node scripts/migrate-phone-numbers.js --apply --confirm-app-stopped` only after approval. The script normalizes phone numbers and creates unique email and phone indexes; restart the application after it completes. Use `NODE_ENV=development` for the development database. Do not run migrations automatically during deployment.
+Phone creation and changes require the unique phone index and canonical `+91` records. Before enabling them on an existing database, stop every application writer, take and verify a production backup, and obtain explicit approval for production migration. Run `NODE_ENV=production node scripts/migrate-phone-numbers.js` from `backend` to check for invalid or duplicate user IDs, records needing normalization, and the phone index. Resolve every conflict, rerun the check, then run `NODE_ENV=production node scripts/migrate-phone-numbers.js --apply --confirm-app-stopped` only after approval. The script normalizes phone numbers and creates unique email and phone indexes; restart the application after it completes. Use `NODE_ENV=development` for the development database. Do not run migrations automatically during deployment.
 
 To resolve invalid or duplicate records during the approved maintenance window, create a private JSON file mapping affected user IDs to their corrected phone numbers, for example `{"user-id":"+91 98765 43210"}`. Keep it outside Git. Add `--resolutions /path/to/private-file.json` to both the check and apply commands. The check must report no conflicts before applying.
 

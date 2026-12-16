@@ -7,6 +7,7 @@ import { env } from '../config/env.js';
 import { recordAudit } from '../services/audit.service.js';
 import { verifyAccessToken } from '../services/token.service.js';
 import { randomUUID } from 'node:crypto';
+import { normalizePhone } from '../services/phone.service.js';
 
 const REFRESH_COOKIE = 'sales_crm_refresh';
 const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
@@ -81,7 +82,10 @@ export async function login(req, res) {
   if (identifier.includes('@')) {
     user = await User.findOne({ email: normalizedIdentifier }).select('+passwordHash +sessionVersion');
   } else if (/^[\d+().\s-]+$/.test(identifier) && normalizedPhone.length >= 6 && normalizedPhone.length <= 20) {
-    const phonePattern = new RegExp(`^[+()\\s.-]*${normalizedPhone.split('').join('[()\\s.-]*')}[()\\s.-]*$`);
+    const indianPhone = normalizePhone(identifier);
+    const digits = indianPhone ? indianPhone.slice(3) : normalizedPhone;
+    const countryPrefix = indianPhone ? '(?:\\+?9[()\\s.-]*1[()\\s.-]*)?' : '';
+    const phonePattern = new RegExp(`^[+()\\s.-]*${countryPrefix}${digits.split('').join('[()\\s.-]*')}[()\\s.-]*$`);
     const matches = await User.find({ phone: phonePattern }).select('+passwordHash +sessionVersion').limit(2);
     if (matches.length === 1) [user] = matches;
   }

@@ -42,7 +42,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       set: normalizePhone,
-      match: [/^\d{6,20}$/, 'Enter a valid mobile number'],
+      match: [/^\+91[6-9]\d{9}$/, 'Enter a valid Indian mobile number'],
     },
     whatsappNumber: {
       type: String,

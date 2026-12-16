@@ -499,7 +499,8 @@ const UsersPage = () => {
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Mobile Number</Form.Label>
-              <Form.Control required type="tel" inputMode="tel" disabled={!isAdmin} value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="10-digit mobile number" />
+              <Form.Control required type="tel" inputMode="tel" disabled={!isAdmin} value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="9876543210 or +919876543210" />
+              <Form.Text className="text-muted">Enter an Indian mobile number, with or without +91.</Form.Text>
             </Form.Group>
             <Form.Group className="mb-3">
               <Form.Label>Designation</Form.Label>

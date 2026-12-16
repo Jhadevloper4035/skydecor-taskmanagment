@@ -294,6 +294,8 @@ test('login accepts mobile number as user id', async () => {
 
   assert.ok(lookup.phone.test('98765 43210'));
   assert.ok(lookup.phone.test('9876543210'));
+  assert.ok(lookup.phone.test('+919876543210'));
+  assert.ok(lookup.phone.test('91 98765 43210'));
   assert.deepEqual(lastLoginUpdate.filter, { _id: 'user-1' });
   assert.ok(lastLoginUpdate.update.$set.lastLoginAt instanceof Date);
   assert.ok(response.body.data.accessToken);
@@ -304,6 +306,18 @@ test('phone login rejects ambiguous formatted duplicates', async () => {
   const response = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
   await login({ body: { identifier: '98765 43210', password: 'secret' }, ip: '127.0.0.1' }, response);
   assert.equal(response.statusCode, 401);
+});
+
+test('phone login accepts either the local number or the country-prefixed form', async () => {
+  for (const identifier of ['9876543210', '919876543210', '+91 98765 43210']) {
+    let pattern;
+    User.find = (query) => { pattern = query.phone; return { select() { return this; }, limit: async () => [] }; };
+    const response = { status(code) { this.statusCode = code; return this; }, json() { return this; } };
+    await login({ body: { identifier, password: 'incorrect' }, ip: '127.0.0.1' }, response);
+    assert.ok(pattern.test('9876543210'));
+    assert.ok(pattern.test('+919876543210'));
+    assert.equal(response.statusCode, 401);
+  }
 });
 
 test('password reset consumes the OTP, updates the hash, and revokes sessions', async () => {

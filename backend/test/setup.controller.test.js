@@ -41,7 +41,7 @@ function response() {
 }
 
 env.setupSecret = 'test-setup-secret-distinct-from-auth-secret';
-const validBody = () => ({ setupSecret: env.setupSecret, name: 'First User', email: 'admin@example.com', phone: '1234567890', password: 'secure-password' });
+const validBody = () => ({ setupSecret: env.setupSecret, name: 'First User', email: 'admin@example.com', phone: '9876543210', password: 'secure-password' });
 
 test('setup availability depends on whether an admin exists', async () => {
   let filter;

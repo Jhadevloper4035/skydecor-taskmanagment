@@ -21,15 +21,29 @@ try {
   if (Object.keys(resolutions).some((id) => !knownIds.has(id))) throw new Error('A phone resolution references an unknown user ID.');
   const seen = new Map();
   const invalid = [];
+  let needsNormalization = 0;
   for (const user of records) {
     const phone = normalizePhone(Object.hasOwn(resolutions, String(user._id)) ? resolutions[String(user._id)] : user.phone);
     if (!phone) { invalid.push(String(user._id)); continue; }
+    if (phone !== user.phone) needsNormalization += 1;
     const ids = seen.get(phone) || [];
     ids.push(String(user._id));
     seen.set(phone, ids);
   }
   const duplicates = [...seen.values()].filter((ids) => ids.length > 1);
-  console.log(JSON.stringify({ users: records.length, invalidUserIds: invalid, duplicateUserIdGroups: duplicates, mode: apply ? 'apply' : 'check' }, null, 2));
+  let uniquePhoneIndex = null;
+  try {
+    const indexes = await users.indexes();
+    uniquePhoneIndex = indexes.some((index) => index.unique === true && !index.partialFilterExpression && !index.sparse && Object.keys(index.key).length === 1 && index.key.phone === 1);
+  } catch (error) {
+    if (error.code === 26) uniquePhoneIndex = false;
+    else {
+      console.error('Unable to inspect phone indexes. Check database permissions.');
+      process.exitCode = 1;
+    }
+  }
+  console.log(JSON.stringify({ users: records.length, needsNormalization, uniquePhoneIndex, invalidUserIds: invalid, duplicateUserIdGroups: duplicates, mode: apply ? 'apply' : 'check' }, null, 2));
+  if (uniquePhoneIndex === null) throw new Error('Phone migration cannot proceed without index inspection.');
   if (invalid.length || duplicates.length) {
     process.exitCode = 1;
   } else if (apply) {

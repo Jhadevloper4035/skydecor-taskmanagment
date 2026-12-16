@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { RateLimit } from '../models/rate-limit.model.js';
+import { normalizePhone } from '../services/phone.service.js';
 
 function clientKey(req, scope, byIpOnly, byAccountOnly) {
   let identifier = byIpOnly ? '' : String(req.user?._id ?? req.body?.identifier ?? req.body?.email ?? '').toLowerCase().trim();
-  if (scope === 'login-account' && !identifier.includes('@')) identifier = identifier.replace(/\D/g, '');
+  if (scope === 'login-account' && !identifier.includes('@')) identifier = normalizePhone(identifier) || identifier.replace(/\D/g, '');
   const accountHash = identifier ? createHash('sha256').update(identifier).digest('hex') : '';
   return `${scope}:${byAccountOnly ? '' : req.ip}:${accountHash}`;
 }

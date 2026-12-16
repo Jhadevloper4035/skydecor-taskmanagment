@@ -23,6 +23,7 @@ import {
 } from '../controllers/task.controller.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { authenticate, authorizeRoles } from '../middleware/auth.middleware.js';
+import { createTaskValidation, delegateTaskValidation, idValidation, taskArchiveValidation, taskNoteValidation, taskRejectValidation, taskSubmissionValidation, updateTaskValidation } from '../validators/work.validation.js';
 
 export const taskRouter = Router();
 
@@ -43,14 +44,14 @@ taskRouter.get('/archived', asyncHandler(listArchivedTasks));
 taskRouter.get('/my-completion-summary', authorizeRoles('manager'), asyncHandler(getMyCompletionSummary));
 taskRouter.get('/dashboard-summary', asyncHandler(getDashboardTaskSummary));
 taskRouter.get('/project/:projectId/summary', asyncHandler(getProjectTaskSummary));
-taskRouter.post('/', asyncHandler(createTask));
-taskRouter.get('/:id/children', asyncHandler(listTaskChildren));
-taskRouter.post('/:id/delegations', asyncHandler(delegateTask));
-taskRouter.post('/:id/submissions', asyncHandler(submitTaskForReview));
-taskRouter.get('/:id', asyncHandler(getTask));
-taskRouter.patch('/:id', asyncHandler(updateTask));
-taskRouter.post('/:id/reject', asyncHandler(rejectTask));
-taskRouter.post('/:id/restore', asyncHandler(restoreTask));
-taskRouter.get('/:id/audit', asyncHandler(listTaskAudit));
-taskRouter.post('/:id/notes', asyncHandler(addTaskNote));
-taskRouter.delete('/:id', asyncHandler(deleteTask));
+taskRouter.post('/', createTaskValidation, asyncHandler(createTask));
+taskRouter.get('/:id/children', idValidation, asyncHandler(listTaskChildren));
+taskRouter.post('/:id/delegations', delegateTaskValidation, asyncHandler(delegateTask));
+taskRouter.post('/:id/submissions', taskSubmissionValidation, asyncHandler(submitTaskForReview));
+taskRouter.get('/:id', idValidation, asyncHandler(getTask));
+taskRouter.patch('/:id', updateTaskValidation, asyncHandler(updateTask));
+taskRouter.post('/:id/reject', taskRejectValidation, asyncHandler(rejectTask));
+taskRouter.post('/:id/restore', idValidation, asyncHandler(restoreTask));
+taskRouter.get('/:id/audit', idValidation, asyncHandler(listTaskAudit));
+taskRouter.post('/:id/notes', taskNoteValidation, asyncHandler(addTaskNote));
+taskRouter.delete('/:id', taskArchiveValidation, asyncHandler(deleteTask));

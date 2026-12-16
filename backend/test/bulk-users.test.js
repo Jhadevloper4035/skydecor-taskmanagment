@@ -39,8 +39,8 @@ test('bulk import creates valid rows with random hashed credentials and reports 
   AuditLog.create = async () => ({});
   const res = response();
   await bulkCreateUsers({ user: { _id: 'admin', role: 'admin' }, body: { users: [
-    { name: 'Person', email: 'person@example.com', phone: '123456', role: 'director' },
-    { name: 'Other', email: 'other@example.com', phone: '123456', role: 'admin' },
+    { name: 'Person', email: 'person@example.com', phone: '9876543210', role: 'director' },
+    { name: 'Other', email: 'other@example.com', phone: '9876543211', role: 'admin' },
   ] } }, res);
   assert.deepEqual(res.body.data.map((result) => result.status), ['created', 'failed']);
   assert.match(saved.passwordHash, /^scrypt:/);
@@ -59,12 +59,12 @@ test('bulk import creates reporting hierarchy in order regardless of CSV order',
   User.create = async (data) => { const user = { ...data, _id: `user-${users.length + 1}` }; users.push(user); return user; };
   AuditLog.create = async () => ({});
   const rows = [
-    { name: 'Member', email: 'member@example.com', phone: '1', role: 'sales', managerEmail: 'lead@example.com' },
-    { name: 'Lead', email: 'lead@example.com', phone: '2', role: 'team-lead', managerEmail: 'manager@example.com' },
-    { name: 'Manager', email: 'manager@example.com', phone: '3', role: 'manager', managerEmail: 'director@example.com' },
-    { name: 'Director', email: 'director@example.com', phone: '4', role: 'director' },
-    { name: 'Missing lead', email: 'missing@example.com', phone: '5', role: 'sales' },
-    { name: 'Wrong lead', email: 'wrong@example.com', phone: '6', role: 'sales', managerEmail: 'director@example.com' },
+    { name: 'Member', email: 'member@example.com', phone: '9876543201', role: 'sales', managerEmail: 'lead@example.com' },
+    { name: 'Lead', email: 'lead@example.com', phone: '9876543202', role: 'team-lead', managerEmail: 'manager@example.com' },
+    { name: 'Manager', email: 'manager@example.com', phone: '9876543203', role: 'manager', managerEmail: 'director@example.com' },
+    { name: 'Director', email: 'director@example.com', phone: '9876543204', role: 'director' },
+    { name: 'Missing lead', email: 'missing@example.com', phone: '9876543205', role: 'sales' },
+    { name: 'Wrong lead', email: 'wrong@example.com', phone: '9876543206', role: 'sales', managerEmail: 'director@example.com' },
   ];
   const result = response();
   await bulkCreateUsers({ user: { _id: 'admin', role: 'admin' }, body: { users: rows } }, result);

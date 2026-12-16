@@ -11,6 +11,7 @@ import { Task } from '../models/task.model.js';
 import { Meeting } from '../models/meeting.model.js';
 import { Notification } from '../models/notification.model.js';
 import { storageHealth, workerHealth } from '../services/service-monitor.service.js';
+import { idValidation, notificationReadValidation } from '../validators/work.validation.js';
 
 export const notificationRouter = Router();
 
@@ -18,7 +19,7 @@ notificationRouter.use(asyncHandler(authenticate));
 notificationRouter.get('/history', asyncHandler(listNotificationHistory));
 notificationRouter.get('/unread', asyncHandler(listUnreadNotifications));
 notificationRouter.get('/reminders', asyncHandler(listReminderNotifications));
-notificationRouter.post('/read', asyncHandler(markNotificationsRead));
+notificationRouter.post('/read', notificationReadValidation, asyncHandler(markNotificationsRead));
 notificationRouter.get('/email-failures', asyncHandler(listFailedEmailNotifications));
 notificationRouter.get('/monitor', authorizeRoles('superadmin'), asyncHandler(monitorNotifications));
 export async function serviceHealth(req, res) {
@@ -33,4 +34,4 @@ export async function serviceHealth(req, res) {
   return res.json({ data: { database: databaseHealth().state, storage: storageHealth(), workers: workerHealth(), emailConfigured: env.email.enabled, email: { lastAcceptedAt: lastSent?.sentAt || null, lastFailureAt: lastFailed?.failedAt || null, failureCode: lastFailed?.failureCode || null, failedCount }, projectsWithPendingNotifications: projects, pendingNotificationRecords: { projects, milestones, tasks, meetings } } });
 }
 notificationRouter.get('/service-health', authorizeRoles('superadmin'), asyncHandler(serviceHealth));
-notificationRouter.post('/monitor/:id/retry', authorizeRoles('superadmin'), asyncHandler(rateLimit({ scope: 'notification-retry', limit: 60, windowMs: 60 * 60 * 1000 })), asyncHandler(retryFailedEmail));
+notificationRouter.post('/monitor/:id/retry', authorizeRoles('superadmin'), asyncHandler(rateLimit({ scope: 'notification-retry', limit: 60, windowMs: 60 * 60 * 1000 })), idValidation, asyncHandler(retryFailedEmail));

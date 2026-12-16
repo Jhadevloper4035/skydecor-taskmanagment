@@ -20,12 +20,15 @@ test('user defaults to sales role', () => {
 });
 
 test('phone numbers use one numeric representation and reject invalid input', async () => {
-  assert.equal(normalizePhone('+91 (98765) 43210'), '919876543210');
-  assert.equal(normalizePhone('91-98765-43210'), '919876543210');
+  assert.equal(normalizePhone('+91 (98765) 43210'), '+919876543210');
+  assert.equal(normalizePhone('91-98765-43210'), '+919876543210');
+  assert.equal(normalizePhone('9876543210'), '+919876543210');
+  assert.equal(normalizePhone('+1 9876543210'), '');
+  assert.equal(normalizePhone('1234567890'), '');
   assert.equal(normalizePhone('abc9876543210'), '');
   const user = new User({ name: 'Asha', email: 'asha@example.com', phone: '+91 98765 43210', passwordHash: 'hash' });
   await user.validate();
-  assert.equal(user.phone, '919876543210');
+  assert.equal(user.phone, '+919876543210');
   assert.ok(User.schema.indexes().some(([key, options]) => key.phone === 1 && options.unique));
 });
 

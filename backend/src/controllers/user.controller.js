@@ -10,6 +10,7 @@ import { recordAudit } from '../services/audit.service.js';
 import mongoose from 'mongoose';
 import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
 import { revokeAllSessions } from '../services/auth-session.service.js';
+import { normalizePhone } from '../services/phone.service.js';
 import { bulkUsersValidation, firstValidationError } from '../validators/user.validation.js';
 
 const PRIVILEGED_ROLES = ['admin'];
@@ -251,7 +252,7 @@ export async function bulkCreateUsers(req, res) {
     const { name = '', email = '', phone = '', role = '', managerEmail = '', designation = '', timezone = 'UTC' } = row;
     const normalizedRole = role.trim().toLowerCase();
     const normalizedEmail = email.trim().toLowerCase();
-    if (!name.trim() || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254 || !phone.trim() || phone.length > 40 || designation.length > 120) {
+    if (!name.trim() || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254 || phone.length > 40 || !normalizePhone(phone) || designation.length > 120) {
       fail('Enter a valid name, email, phone and designation');
       continue;
     }
@@ -391,7 +392,10 @@ export async function updateUser(req, res) {
   }
   if (currentUser.role === 'superadmin') return res.status(403).json({ error: { message: 'Superadmin accounts cannot be changed here' } });
   const emailChanged = update.email !== undefined && String(update.email).trim().toLowerCase() !== String(currentUser.email).trim().toLowerCase();
-  const phoneChanged = update.phone !== undefined && String(update.phone).trim() !== String(currentUser.phone || '').trim();
+  const requestedPhone = update.phone === undefined ? '' : normalizePhone(update.phone);
+  const phoneChanged = update.phone !== undefined && (requestedPhone
+    ? requestedPhone !== normalizePhone(currentUser.phone)
+    : String(update.phone).trim() !== String(currentUser.phone || '').trim());
   const roleChanged = update.role !== undefined && update.role !== currentUser.role;
   if ((emailChanged || phoneChanged) && !['admin', 'superadmin'].includes(req.user?.role)) {
     return res.status(403).json({ error: { message: 'Only administrators can change login details' } });

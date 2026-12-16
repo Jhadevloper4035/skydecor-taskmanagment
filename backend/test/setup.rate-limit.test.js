@@ -29,7 +29,9 @@ test('login account limit normalizes phone punctuation and is shared across IPs'
     const limiter = rateLimit({ scope: 'login-account', limit: 10, windowMs: 60000, byAccountOnly: true });
     await limiter({ ip: '127.0.0.1', body: { identifier: '987-654-3210' } }, {}, () => {});
     await limiter({ ip: '127.0.0.2', body: { identifier: '9876543210' } }, {}, () => {});
+    await limiter({ ip: '127.0.0.3', body: { identifier: '+91 9876543210' } }, {}, () => {});
     assert.equal(keys[0], keys[1]);
+    assert.equal(keys[0], keys[2]);
     assert.doesNotMatch(keys[0], /9876543210/);
   } finally { RateLimit.findOneAndUpdate = original; }
 });

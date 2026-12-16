@@ -27,32 +27,32 @@ test('unique phones, large leaderboard and isolated session reuse against MongoD
     const users = User.collection;
     await users.createIndex({ phone: 1 }, { unique: true });
     const legacy = await users.insertMany([
-      { email: 'legacy1@example.test', phone: '+91 12345 67890' },
-      { email: 'legacy2@example.test', phone: '91-12345-67890' },
+      { email: 'legacy1@example.test', phone: '+91 98765 12340' },
+      { email: 'legacy2@example.test', phone: '91-98765-12340' },
     ]);
     const migrate = (...args) => spawnSync(process.execPath, ['scripts/migrate-phone-numbers.js', ...args], { encoding: 'utf8', env: { ...process.env, MONGODB_URI: uri } });
     assert.equal(migrate().status, 1);
     assert.equal(migrate('--apply', '--confirm-app-stopped').status, 1);
-    assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '+91 12345 67890');
+    assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '+91 98765 12340');
     const resolutionDirectory = mkdtempSync(path.join(tmpdir(), 'phone-migration-test-'));
     try {
       const resolutionFile = path.join(resolutionDirectory, 'resolutions.json');
-      writeFileSync(resolutionFile, JSON.stringify({ [String(legacy.insertedIds[1])]: '+91 12345 67899' }));
+      writeFileSync(resolutionFile, JSON.stringify({ [String(legacy.insertedIds[1])]: '+91 98765 12349' }));
       assert.equal(migrate('--resolutions', resolutionFile).status, 0);
       assert.equal(migrate('--apply', '--confirm-app-stopped', '--resolutions', resolutionFile).status, 0);
-      assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '911234567890');
-      assert.equal((await users.findOne({ _id: legacy.insertedIds[1] })).phone, '911234567899');
-      writeFileSync(resolutionFile, JSON.stringify({ [String(legacy.insertedIds[0])]: '911234567899', [String(legacy.insertedIds[1])]: '911234567890' }));
+      assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '+919876512340');
+      assert.equal((await users.findOne({ _id: legacy.insertedIds[1] })).phone, '+919876512349');
+      writeFileSync(resolutionFile, JSON.stringify({ [String(legacy.insertedIds[0])]: '+919876512349', [String(legacy.insertedIds[1])]: '+919876512340' }));
       assert.equal(migrate('--apply', '--confirm-app-stopped', '--resolutions', resolutionFile).status, 0);
-      assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '911234567899');
+      assert.equal((await users.findOne({ _id: legacy.insertedIds[0] })).phone, '+919876512349');
     } finally { rmSync(resolutionDirectory, { recursive: true, force: true }); }
     await users.deleteMany({ _id: { $in: Object.values(legacy.insertedIds) } });
     let alice = await User.create({ name: 'Alice', email: 'alice@example.test', phone: '+91 (98765) 43210', passwordHash: 'test-hash', role: 'sales' });
-    assert.equal(alice.phone, '919876543210');
+    assert.equal(alice.phone, '+919876543210');
     await assert.rejects(User.create({ name: 'Duplicate', email: 'duplicate@example.test', phone: '91-98765-43210', passwordHash: 'test-hash' }), { code: 11000 });
 
     const root = new mongoose.Types.ObjectId();
-    const people = Array.from({ length: 1051 }, (_, i) => ({ _id: new mongoose.Types.ObjectId(), name: `Person ${String(i).padStart(4, '0')}`, email: `person${i}@example.test`, phone: String(20000000 + i), passwordHash: 'test-hash', role: 'sales', status: 'active', reportingTo: [root] }));
+    const people = Array.from({ length: 1051 }, (_, i) => ({ _id: new mongoose.Types.ObjectId(), name: `Person ${String(i).padStart(4, '0')}`, email: `person${i}@example.test`, phone: `+91${String(8000000000 + i)}`, passwordHash: 'test-hash', role: 'sales', status: 'active', reportingTo: [root] }));
     await users.insertMany(people);
     await Task.collection.insertOne({ _id: new mongoose.Types.ObjectId(), assignee: people[1050]._id, status: 'Done', createdAt: new Date('2026-11-02T00:00:00Z'), dueDate: new Date('2026-11-10T00:00:00Z'), completedAt: new Date('2026-11-09T00:00:00Z') });
     const response = () => ({ statusCode: 200, json(body) { this.body = body; return this; }, status(code) { this.statusCode = code; return this; } });

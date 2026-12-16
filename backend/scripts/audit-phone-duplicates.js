@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { env } from '../src/config/env.js';
+import { normalizePhone } from '../src/services/phone.service.js';
 
 // Read-only audit: review duplicate IDs and back up the database before a separate migration.
 const client = new mongoose.mongo.MongoClient(env.mongoUri);
@@ -9,15 +10,14 @@ try {
   const numbers = new Map();
   const invalid = [];
   for await (const user of users) {
-    const phone = String(user.phone || '');
-    const digits = phone.replace(/\D/g, '');
-    if (!/^[\d+().\s-]+$/.test(phone) || digits.length < 6 || digits.length > 20) {
+    const phone = normalizePhone(user.phone);
+    if (!phone) {
       invalid.push(String(user._id));
       continue;
     }
-    const ids = numbers.get(digits) || [];
+    const ids = numbers.get(phone) || [];
     ids.push(String(user._id));
-    numbers.set(digits, ids);
+    numbers.set(phone, ids);
   }
   const duplicates = [...numbers.values()].filter((ids) => ids.length > 1);
   console.log(JSON.stringify({ invalidUserIds: invalid, duplicateUserIdGroups: duplicates }, null, 2));
