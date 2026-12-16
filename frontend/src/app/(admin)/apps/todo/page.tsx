@@ -307,7 +307,7 @@ const TODO = () => {
       setForm((value) => ({ ...value, attachments: [...value.attachments, ...attachments] }))
     } catch (e) {
       setUploadFailed(true)
-      setError(e instanceof Error ? e.message : 'Unable to upload attachments')
+      toast.error(e instanceof Error ? e.message : 'Unable to upload attachments')
     } finally {
       setUploading(false)
     }
@@ -317,11 +317,11 @@ const TODO = () => {
     event.preventDefault()
     if (!token || !form.title.trim()) return
     if (uploading) {
-      setError('Please wait until attachments finish uploading before saving the task.')
+      toast.error('Please wait until attachments finish uploading before saving the task.')
       return
     }
     if (uploadFailed) {
-      setError('Attachment upload failed. Please upload the file again before saving the task.')
+      toast.error('Attachment upload failed. Please upload the file again before saving the task.')
       return
     }
     setError('')
@@ -362,7 +362,6 @@ const TODO = () => {
       setEditingId('')
     } catch (e) {
       const message = e instanceof Error ? e.message : `Unable to save ${itemName.toLowerCase()}`
-      setError(message)
       toast.error(message)
     }
   }

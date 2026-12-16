@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react'
-import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
+import { Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'react-toastify'
 
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
@@ -19,6 +20,7 @@ const ChangePassword = () => {
     event.preventDefault()
     if (password !== confirmPassword) {
       setError('New passwords do not match')
+      toast.error('New passwords do not match')
       return
     }
 
@@ -29,7 +31,7 @@ const ChangePassword = () => {
       useAuthStore.getState().clearSession()
       navigate('/auth/sign-in', { replace: true })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to change password')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to change password')
     } finally {
       setLoading(false)
     }
@@ -45,7 +47,6 @@ const ChangePassword = () => {
             <CardBody className="p-4">
               <h4 className="card-title mb-1 text-center">Change Password</h4>
               <p className="text-muted text-center mb-4">Confirm your current password, then choose a new one.</p>
-              {error && <Alert variant="danger">{error}</Alert>}
               <Form onSubmit={submit}>
                 <Form.Group className="mb-3" controlId="current-password">
                   <Form.Label>Current password</Form.Label>
@@ -57,7 +58,8 @@ const ChangePassword = () => {
                 </Form.Group>
                 <Form.Group className="mb-4" controlId="confirm-new-password">
                   <Form.Label>Confirm new password</Form.Label>
-                  <Form.Control required type="password" minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" />
+                  <Form.Control required type="password" minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setError('') }} autoComplete="new-password" isInvalid={Boolean(error)} />
+                  <Form.Control.Feedback type="invalid">{error}</Form.Control.Feedback>
                 </Form.Group>
                 <div className="d-grid">
                   <Button type="submit" disabled={loading}>{loading ? 'Changing…' : 'Change password'}</Button>

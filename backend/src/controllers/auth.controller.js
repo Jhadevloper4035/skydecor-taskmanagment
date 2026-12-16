@@ -138,8 +138,9 @@ export async function requestPasswordReset(req, res) {
   }
 
   const user = await User.findOne({ email, status: 'active' });
+  const message = 'If an active account uses this email, a reset code will be sent if email delivery is available.';
   if (!user) {
-    return res.json({ data: { message: 'If an active account uses this email, a reset code has been sent.' } });
+    return res.json({ data: { message } });
   }
 
   const code = createPasswordResetCode();
@@ -149,13 +150,19 @@ export async function requestPasswordReset(req, res) {
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
 
-  if (!(await sendPasswordResetOtp(user.email, code, undefined, user._id))) {
+  let emailSent = false;
+  try {
+    emailSent = await sendPasswordResetOtp(user.email, code, undefined, user._id);
+  } catch {
+    // Keep the response identical for unknown accounts and delivery failures.
+  }
+  if (!emailSent) {
     logAuth('auth.password_reset.email_failed', req, { userId: String(user._id) });
-    return res.status(502).json({ error: { message: 'Unable to send a reset email. Try again later.' } });
+  } else {
+    logAuth('auth.password_reset.requested', req, { userId: String(user._id) });
   }
 
-  logAuth('auth.password_reset.requested', req, { userId: String(user._id) });
-  return res.json({ data: { message: 'If an active account uses this email, a reset code has been sent.' } });
+  return res.json({ data: { message } });
 }
 
 export async function resetPassword(req, res) {

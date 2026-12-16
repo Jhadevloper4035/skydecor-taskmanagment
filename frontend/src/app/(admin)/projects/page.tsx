@@ -3,6 +3,7 @@ import { Alert, Button, Card, CardBody, Col, Form, Modal, Row, Table } from 'rea
 import { Link, useParams } from 'react-router-dom'
 import ReactApexChart from 'react-apexcharts'
 import ReactSelect from 'react-select'
+import { toast } from 'react-toastify'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import InfoTooltip from '@/components/InfoTooltip'
 import ProjectMeetings from '@/components/ProjectMeetings'
@@ -45,7 +46,7 @@ function AddProjectTeam({ project, token, onSaved }: { project: Project; token?:
     try {
       const result = await apiFetch<{ data: Project }>(`/projects/${project._id}/collaborator-team`, { method: 'POST', token, body: JSON.stringify({ members: members.map((person) => person.value), viewers: viewers.map((person) => person.value) }) })
       setOpen(false); onSaved(result.data)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to add project people') }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to add project people') }
     finally { setSaving(false) }
   }
   return <><Button size="sm" variant="outline-primary" onClick={() => void show()}>Add my team</Button><Modal show={open} onHide={() => !saving && setOpen(false)} centered><Form onSubmit={submit}><Modal.Header closeButton><Modal.Title>Add project people</Modal.Title></Modal.Header><Modal.Body>{error && <Alert variant="danger">{error}</Alert>}<p className="text-muted">Add active people from your reporting team. Collaborators can work on the project and add their own team; viewers have read-only project access.</p><Form.Group className="mb-3" controlId="project-team-members"><Form.Label>Collaborators</Form.Label><ReactSelect<PersonOption, true> inputId="project-team-members" isMulti isDisabled={loading || saving} options={options.filter((option) => !viewers.some((viewer) => viewer.value === option.value))} value={members} onChange={(values) => setMembers([...values])} /></Form.Group><Form.Group controlId="project-team-viewers"><Form.Label>Viewers</Form.Label><ReactSelect<PersonOption, true> inputId="project-team-viewers" isMulti isDisabled={loading || saving} options={options.filter((option) => !members.some((member) => member.value === option.value))} value={viewers} onChange={(values) => setViewers([...values])} /></Form.Group>{!loading && !options.length && !error && <p className="text-muted mt-3 mb-0">No additional eligible team members are available.</p>}</Modal.Body><Modal.Footer><Button type="button" variant="light" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={loading || saving || !members.length && !viewers.length}>{saving ? 'Adding…' : 'Add people'}</Button></Modal.Footer></Form></Modal></>
@@ -79,8 +80,8 @@ function EditProject({ project, token, onSaved, onCancel }: { project: Project; 
   }, [token])
   const uploadFiles = async (files: UploadFileType[], replaceKey?: string) => {
     if (!token || !files.length) return
-    if (uploadingRef.current) { setError('Wait for the current upload to finish.'); return }
-    if (!replaceKey && attachments.length + files.length > 10) { setError('A project can have up to 10 attachments.'); return }
+    if (uploadingRef.current) { toast.error('Wait for the current upload to finish.'); return }
+    if (!replaceKey && attachments.length + files.length > 10) { toast.error('A project can have up to 10 attachments.'); return }
     uploadingRef.current = true
     setUploading(true); setUploadFailed(false); setUploadProgress(0); setError('')
     try {
@@ -89,14 +90,14 @@ function EditProject({ project, token, onSaved, onCancel }: { project: Project; 
       setAttachments((current) => replaceKey ? current.map((file) => file.key === replaceKey ? uploaded[0] : file) : [...current, ...uploaded])
     } catch (cause) {
       setUploadFailed(true)
-      setError(cause instanceof Error ? cause.message : 'Unable to upload attachments')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to upload attachments')
     } finally { uploadingRef.current = false; setUploading(false) }
   }
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (uploadingRef.current || uploadFailed) { setError(uploadFailed ? 'Please retry or dismiss the failed upload.' : 'Wait for attachments to finish uploading.'); return }
+    if (uploadingRef.current || uploadFailed) { toast.error(uploadFailed ? 'Please retry or dismiss the failed upload.' : 'Wait for attachments to finish uploading.'); return }
     const data = new FormData(event.currentTarget)
-    if (!departments.some((department) => department.value === project.department?._id)) { setError('Keep the original department selected.'); return }
+    if (!departments.some((department) => department.value === project.department?._id)) { toast.error('Keep the original department selected.'); return }
     const memberIds = members.map((person) => person.value)
     const viewerIds = viewers.map((person) => person.value)
     const sameIds = (a: string[], b: string[]) => [...a].sort().join(',') === [...b].sort().join(',')
@@ -113,7 +114,7 @@ function EditProject({ project, token, onSaved, onCancel }: { project: Project; 
       const result = await apiFetch<{ data: Project }>(`/projects/${project._id}`, { method: 'PATCH', token, headers: { 'Idempotency-Key': updateRequestRef.current.key }, body })
       updateRequestRef.current = undefined
       onSaved(result.data)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to update project') }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to update project') }
     finally { setSaving(false) }
   }
   const options = [...new Map([...people, ...members, ...viewers].map((person) => [person.value, person])).values()]
@@ -151,7 +152,6 @@ export default function ProjectTracking() {
   const [loadingTasks, setLoadingTasks] = useState(false)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
-  const [message, setMessage] = useState('')
   const [updatingMilestone, setUpdatingMilestone] = useState('')
   const [decliningMilestone, setDecliningMilestone] = useState<Milestone>()
   const [declineComment, setDeclineComment] = useState('')
@@ -175,27 +175,26 @@ export default function ProjectTracking() {
   const isCollaborator = Boolean(user?._id && project?.members?.some((member) => member._id === user._id))
   const canSubmitMilestone = !['admin', 'superadmin'].includes(user?.role || '') && (project?.owner?._id === user?._id || isCollaborator)
   const changeMilestone = async (milestone: Milestone, action: 'submit' | 'approve' | 'decline', comment?: string) => {
-    setUpdatingMilestone(milestone._id); setError(''); setMessage('')
+    setUpdatingMilestone(milestone._id); setError('')
     try {
       const result = await apiFetch<{ data: Milestone }>(`/projects/milestones/${milestone._id}/${action}`, { method: 'POST', token, ...(action === 'decline' ? { body: JSON.stringify({ comment }) } : {}) })
       setMilestones((current) => current.map((item) => item._id === milestone._id ? result.data : item))
-      setMessage(action === 'submit' ? 'Milestone submitted for review.' : action === 'approve' ? 'Milestone approved and completed.' : 'Milestone returned for correction.')
+      toast.success(action === 'submit' ? 'Milestone submitted for review.' : action === 'approve' ? 'Milestone approved and completed.' : 'Milestone returned for correction.')
       if (action === 'decline') { setDecliningMilestone(undefined); setDeclineComment('') }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to update milestone') }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to update milestone') }
     finally { setUpdatingMilestone('') }
   }
   return <>
     <PageMetaData title={project?.name || 'Project Details'} /><PageBreadcrumb subName="Project Management" title="Project Details" />
     <Link to={['admin', 'superadmin'].includes(user?.role || '') ? '/projects/monitor' : '/projects'} className="btn btn-outline-secondary btn-sm mb-3">Back to projects</Link>
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
-    {message && <Alert variant="success" role="status">{message}</Alert>}
     {loading ? <p role="status">Loading project…</p> : !project ? null : <>
-      {project && <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><div className="d-flex justify-content-between align-items-center gap-3 mb-3"><h4 className="card-title mb-0">Project Summary</h4>{!['admin', 'superadmin'].includes(user?.role || '') && project.owner?._id === user?._id && !editing && <Button size="sm" variant="outline-primary" onClick={() => { setEditing(true); setMessage('') }}>Edit project</Button>}</div><Row className="g-3"><Col md={6}><span className="text-muted">Project</span><div className="fw-semibold">{project.name} ({project.code})</div></Col><Col md={3}><span className="text-muted">Departments</span><div>{project.departments?.length ? project.departments.map((department) => department.name).join(', ') : project.department?.name || '—'}</div></Col><Col md={3}><span className="text-muted">Project owner</span><div>{project.owner?.name || '—'}</div></Col><Col xs={12}><span className="text-muted">Description</span><div style={{ whiteSpace: 'pre-wrap' }}>{project.description || 'No description provided.'}</div></Col></Row>{editing && <EditProject project={project} token={token} onCancel={() => setEditing(false)} onSaved={(updated) => { setProject(updated); setEditing(false); setMessage('Project updated.') }} />}</CardBody></Card>}
+      {project && <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><div className="d-flex justify-content-between align-items-center gap-3 mb-3"><h4 className="card-title mb-0">Project Summary</h4>{!['admin', 'superadmin'].includes(user?.role || '') && project.owner?._id === user?._id && !editing && <Button size="sm" variant="outline-primary" onClick={() => { setEditing(true) }}>Edit project</Button>}</div><Row className="g-3"><Col md={6}><span className="text-muted">Project</span><div className="fw-semibold">{project.name} ({project.code})</div></Col><Col md={3}><span className="text-muted">Departments</span><div>{project.departments?.length ? project.departments.map((department) => department.name).join(', ') : project.department?.name || '—'}</div></Col><Col md={3}><span className="text-muted">Project owner</span><div>{project.owner?.name || '—'}</div></Col><Col xs={12}><span className="text-muted">Description</span><div style={{ whiteSpace: 'pre-wrap' }}>{project.description || 'No description provided.'}</div></Col></Row>{editing && <EditProject project={project} token={token} onCancel={() => setEditing(false)} onSaved={(updated) => { setProject(updated); setEditing(false); toast.success('Project updated.') }} />}</CardBody></Card>}
       {summary && <Row className="g-3 mb-3">
         <Col xl={7}><Card className="border-0 shadow-sm h-100"><CardBody className="p-3 p-lg-4"><h4 className="card-title mb-3">Task Summary<InfoTooltip label="task summary" text="Overdue tasks are open and past their deadline. On-time and late counts include completed tasks with a deadline and completion time." /></h4><Row className="g-3">{[{ label: 'Total tasks', value: summary.total }, { label: 'Completed', value: summary.completed }, { label: 'Open', value: summary.open }, { label: 'Overdue', value: summary.overdue }, { label: 'Completed on time', value: summary.completedOnTime }, { label: 'Completed late', value: summary.completedLate }].map((item) => <Col sm={4} xs={6} key={item.label}><div className="text-muted">{item.label}</div><div className="fs-20 fw-semibold">{item.value}</div></Col>)}</Row></CardBody></Card></Col>
         <Col xl={5}><Card className="border-0 shadow-sm h-100"><CardBody className="p-3 p-lg-4"><h4 className="card-title mb-1">Project Progress<InfoTooltip label="project progress" text="Milestones have equal weight. Progress is based on tasks you can view." /></h4>{summary.milestoneCount ? <><ReactApexChart type="donut" height={250} series={[summary.projectProgress, 100 - summary.projectProgress]} options={{ labels: ['Completed', 'Remaining'], colors: ['#22c55e', '#e5e7eb'], legend: { position: 'bottom' }, chart: { toolbar: { show: false } } }} /><p className="text-center fw-semibold mb-2">{Math.round(summary.projectProgress)}% complete</p></> : <p className="text-muted mt-3 mb-0">Add a milestone to track project progress.</p>}</CardBody></Card></Col>
       </Row>}
-      <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><div className="d-flex justify-content-between align-items-center gap-2 mb-3"><h4 className="card-title mb-0">Project People</h4>{isCollaborator && !['admin', 'superadmin'].includes(user?.role || '') && <AddProjectTeam project={project} token={token} onSaved={(updated) => { setProject(updated); setMessage('Project people added.') }} />}</div><p className="mb-2"><span className="text-muted">Owner: </span>{project.owner?.name || '—'}</p><p className="mb-2"><span className="text-muted">Collaborators: </span>{project.members?.map((member) => member.name).join(', ') || 'None'}</p><p className="mb-2"><span className="text-muted">Viewers: </span>{project.viewers?.map((viewer) => viewer.name).join(', ') || 'None'}</p><p className="mb-0"><span className="text-muted">Visible task assignees: </span>{summary?.assignees.map((person) => person.name).join(', ') || 'None'}</p></CardBody></Card>
+      <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><div className="d-flex justify-content-between align-items-center gap-2 mb-3"><h4 className="card-title mb-0">Project People</h4>{isCollaborator && !['admin', 'superadmin'].includes(user?.role || '') && <AddProjectTeam project={project} token={token} onSaved={(updated) => { setProject(updated); toast.success('Project people added.') }} />}</div><p className="mb-2"><span className="text-muted">Owner: </span>{project.owner?.name || '—'}</p><p className="mb-2"><span className="text-muted">Collaborators: </span>{project.members?.map((member) => member.name).join(', ') || 'None'}</p><p className="mb-2"><span className="text-muted">Viewers: </span>{project.viewers?.map((viewer) => viewer.name).join(', ') || 'None'}</p><p className="mb-0"><span className="text-muted">Visible task assignees: </span>{summary?.assignees.map((person) => person.name).join(', ') || 'None'}</p></CardBody></Card>
       <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><h4 className="card-title mb-3">Project Attachments</h4>{project.attachments?.length ? <div className="attachment-list">{project.attachments.map((file) => <div className="attachment-row" key={file.key}><span className="attachment-icon"><IconifyIcon icon="bx:paperclip" /></span><span className="attachment-meta"><span className="attachment-name">{file.originalName || 'Attachment'}</span></span>{file.url ? <a className="btn btn-sm btn-outline-primary text-nowrap" href={file.url} target="_blank" rel="noreferrer"><IconifyIcon icon="bx:download" className="me-1" />Download</a> : <Button size="sm" variant="outline-secondary" disabled>Unavailable</Button>}</div>)}</div> : <p className="text-muted mb-0">No project attachments.</p>}</CardBody></Card>
       <ProjectMeetings projectId={projectId} token={token} userId={user?._id} ownerId={project?.owner?._id} canWrite={Boolean(canSubmitMilestone)} initialMeetingId={new URLSearchParams(location.search).get('meeting') || undefined} />
       <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4"><div className="d-flex justify-content-between align-items-center gap-2 mb-3"><h4 className="card-title mb-0">Milestones</h4>{canSubmitMilestone && <Link className="btn btn-sm btn-outline-primary" to={`/projects/milestones/create?project=${encodeURIComponent(projectId)}`}>Add milestone</Link>}</div>

@@ -10,6 +10,7 @@ import { recordAudit } from '../services/audit.service.js';
 import mongoose from 'mongoose';
 import { PasswordResetOtp } from '../models/password-reset-otp.model.js';
 import { revokeAllSessions } from '../services/auth-session.service.js';
+import { bulkUsersValidation, firstValidationError } from '../validators/user.validation.js';
 
 const PRIVILEGED_ROLES = ['admin'];
 const LEADERSHIP_ROLES = ['director', 'manager', 'team-lead'];
@@ -230,10 +231,10 @@ export async function createUser(req, res) {
 export async function bulkCreateUsers(req, res) {
   if (!['admin', 'superadmin'].includes(req.user?.role)) return res.status(403).json({ error: { message: 'Only administrators can create users' } });
   if (env.isProduction) return res.status(404).json({ error: { message: 'Not found' } });
+  await Promise.all(bulkUsersValidation.map((validator) => validator.run(req)));
+  const validationError = firstValidationError(req);
+  if (validationError) return res.status(400).json({ error: { message: validationError } });
   const rows = req.body?.users;
-  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) {
-    return res.status(400).json({ error: { message: 'Provide between 1 and 100 users' } });
-  }
   const results = [];
   const roleOrder = new Map([['director', 0], ['manager', 1], ['team-lead', 2]]);
   const orderedRows = rows.map((row, index) => ({ row, index })).sort((a, b) => {

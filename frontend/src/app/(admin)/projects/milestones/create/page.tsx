@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import { Link, useSearchParams } from 'react-router-dom'
+import { toast } from 'react-toastify'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
@@ -18,7 +19,6 @@ export default function CreateMilestone() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
 
   useEffect(() => {
     apiFetch<{ data: Project[] }>('/projects', { token })
@@ -31,13 +31,13 @@ export default function CreateMilestone() {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
-    setSaving(true); setError(''); setMessage('')
+    setSaving(true); setError('')
     try {
       await apiFetch('/projects/milestones', { method: 'POST', token, body: JSON.stringify({ project: data.get('project'), name: data.get('name'), dueDate: data.get('dueDate') }) })
       form.reset()
-      setMessage('Milestone created.')
+      toast.success('Milestone created.')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to create milestone')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to create milestone')
     } finally { setSaving(false) }
   }
 
@@ -46,7 +46,6 @@ export default function CreateMilestone() {
     <Row className="justify-content-center"><Col xl={11} xxl={10}>
     <PageBreadcrumb subName="Project Management" title="Add Milestone" />
     {error && <Alert variant="danger" role="alert">{error}</Alert>}
-    {message && <Alert variant="success" role="status">{message} <Link to="/projects">Track projects</Link></Alert>}
     {loading ? <p role="status">Loading projects…</p> : <Card className="border-0 shadow-sm"><CardBody className="p-3 p-lg-4">
       <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4"><div><h4 className="card-title mb-1">Add Milestone</h4></div><span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0"><IconifyIcon icon="bx:flag" className="fs-20" /></span></div>
       {!projects.length && <Alert variant="info">No accessible projects yet.</Alert>}
@@ -56,7 +55,10 @@ export default function CreateMilestone() {
           <Form.Group as={Col} lg={6} controlId="milestone-name"><Form.Label>Milestone name</Form.Label><Form.Control name="name" maxLength={120} required /></Form.Group>
           <Form.Group as={Col} lg={6} controlId="milestone-deadline"><Form.Label>Deadline</Form.Label><Form.Control name="dueDate" type="date" required /></Form.Group>
         </Row>
-        <Button className="mt-4" type="submit" disabled={saving || !projects.length}>{saving ? 'Saving…' : 'Add milestone'}</Button>
+        <div className="d-flex flex-wrap align-items-center gap-3 mt-4">
+          <Button type="submit" disabled={saving || !projects.length}>{saving ? 'Saving…' : 'Add milestone'}</Button>
+          <Link to="/projects">Track projects</Link>
+        </div>
       </Form>
     </CardBody></Card>}
     </Col></Row>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import ReactSelect from 'react-select'
+import { toast } from 'react-toastify'
 
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
@@ -33,7 +34,6 @@ const CreateProject = () => {
   const uploadingRef = useRef(false)
   const createRequestRef = useRef<{ body: string; key: string } | undefined>(undefined)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -54,8 +54,8 @@ const CreateProject = () => {
 
   const uploadFiles = async (files: UploadFileType[]) => {
     if (!token || !files.length) return
-    if (uploadingRef.current) { setError('Wait for the current upload to finish.'); return }
-    if (attachments.length + files.length > 10) { setError('A project can have up to 10 attachments.'); return }
+    if (uploadingRef.current) { toast.error('Wait for the current upload to finish.'); return }
+    if (attachments.length + files.length > 10) { toast.error('A project can have up to 10 attachments.'); return }
     uploadingRef.current = true
     setUploading(true); setUploadFailed(false); setUploadProgress(0); setError('')
     try {
@@ -63,19 +63,18 @@ const CreateProject = () => {
       setAttachments((current) => [...current, ...uploaded])
     } catch (cause) {
       setUploadFailed(true)
-      setError(cause instanceof Error ? cause.message : 'Unable to upload attachments')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to upload attachments')
     } finally { uploadingRef.current = false; setUploading(false) }
   }
 
   const createProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (uploadingRef.current || uploadFailed) { setError(uploadFailed ? 'Please upload the failed files again before saving.' : 'Wait for attachments to finish uploading.'); return }
-    if (!selectedDepartments.length) { setError('Select at least one department.'); return }
+    if (uploadingRef.current || uploadFailed) { toast.error(uploadFailed ? 'Please upload the failed files again before saving.' : 'Wait for attachments to finish uploading.'); return }
+    if (!selectedDepartments.length) { toast.error('Select at least one department.'); return }
     const form = event.currentTarget
     const data = new FormData(form)
     setSaving(true)
     setError('')
-    setMessage('')
     try {
       const body = JSON.stringify({
         name: data.get('name'),
@@ -101,9 +100,9 @@ const CreateProject = () => {
       setSelectedDepartments([])
       setViewers([])
       setAttachments([])
-      setMessage(`Project created. Project code: ${result.data.code}`)
+      toast.success(`Project created. Project code: ${result.data.code}`)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to create project')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to create project')
     } finally {
       setSaving(false)
     }
@@ -118,11 +117,6 @@ const CreateProject = () => {
       {error && (
         <Alert variant="danger" role="alert">
           {error}
-        </Alert>
-      )}
-      {message && (
-        <Alert variant="success" role="status">
-          {message}
         </Alert>
       )}
       {loading ? (

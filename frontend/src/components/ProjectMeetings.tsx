@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Modal, Row, Table } from 'react-bootstrap'
 import { apiFetch } from '@/helpers/api'
+import { toast } from 'react-toastify'
 
 type ProjectMeeting = { _id: string; title: string; startAt: string; durationMinutes: number; status: string; meetingType: 'online' | 'in-person'; organizer?: { _id: string; name: string }; agenda?: string; location?: string; minutes?: { _id: string; text: string; createdAt: string; createdBy?: { name: string } }[] }
 
@@ -16,7 +17,6 @@ export default function ProjectMeetings({ projectId, token, userId, ownerId, can
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
 
   const base = `/projects/${encodeURIComponent(projectId)}/meetings`
   const load = useCallback(async () => {
@@ -43,20 +43,20 @@ export default function ProjectMeetings({ projectId, token, userId, ownerId, can
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    setSaving(true); setError(''); setMessage('')
+    setSaving(true); setError('')
     try {
       await apiFetch(base, { method: 'POST', token, body: JSON.stringify({ title: data.get('title'), agenda: data.get('agenda'), startAt: new Date(String(data.get('startAt'))).toISOString(), durationMinutes: Number(data.get('durationMinutes')), meetingType, location: data.get('location') }) })
-      setShowCreate(false); setMessage('Meeting saved. Invitations will be processed; email requires configured SMTP.')
+      setShowCreate(false); toast.success('Meeting saved. Invitations will be processed; email requires configured SMTP.')
       if (page === 1) await load()
       else setPage(1)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to schedule meeting') }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to schedule meeting') }
     finally { setSaving(false) }
   }
   const complete = async () => {
     if (!detail) return
     setSaving(true); setError('')
     try { await apiFetch(`${base}/${detail._id}/complete`, { method: 'POST', token }); await open(detail._id); await load() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to complete meeting') }
+    catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to complete meeting') }
     finally { setSaving(false) }
   }
   const changeSchedule = async (action: 'cancel' | 'reschedule', values: Record<string, unknown> = {}) => {
@@ -66,23 +66,22 @@ export default function ProjectMeetings({ projectId, token, userId, ownerId, can
     try {
       await apiFetch(`${base}/${detail._id}/${action}`, { method: 'POST', token, body: JSON.stringify(values) })
       setRescheduling(false); await open(detail._id); await load()
-      setMessage(action === 'cancel' ? 'Meeting cancelled.' : 'Meeting rescheduled.')
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to update meeting') }
+      toast.success(action === 'cancel' ? 'Meeting cancelled.' : 'Meeting rescheduled.')
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to update meeting') }
     finally { setSaving(false) }
   }
   const addMinutes = async (event: FormEvent) => {
     event.preventDefault()
     if (!detail || !minutes.trim()) return
     setSaving(true); setError('')
-    try { await apiFetch(`${base}/${detail._id}/minutes`, { method: 'POST', token, body: JSON.stringify({ text: minutes }) }); await open(detail._id); setMessage('Minutes saved and project members notified.') }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to save minutes') }
+    try { await apiFetch(`${base}/${detail._id}/minutes`, { method: 'POST', token, body: JSON.stringify({ text: minutes }) }); await open(detail._id); toast.success('Minutes saved and project members notified.') }
+    catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to save minutes') }
     finally { setSaving(false) }
   }
 
   return <Card className="border-0 shadow-sm"><CardBody>
-    <div className="d-flex align-items-center justify-content-between gap-2 mb-3"><h4 className="card-title mb-0">{showCreate ? 'Schedule project meeting' : 'Project Meetings & Minutes'}</h4>{canWrite && !showCreate && <Button size="sm" onClick={() => { setError(''); setMessage(''); setMeetingType('online'); setShowCreate(true) }}>Schedule meeting</Button>}</div>
+    <div className="d-flex align-items-center justify-content-between gap-2 mb-3"><h4 className="card-title mb-0">{showCreate ? 'Schedule project meeting' : 'Project Meetings & Minutes'}</h4>{canWrite && !showCreate && <Button size="sm" onClick={() => { setError(''); setMeetingType('online'); setShowCreate(true) }}>Schedule meeting</Button>}</div>
     {error && !showCreate && !detail && <Alert variant="danger" role="alert">{error}</Alert>}
-    {message && <Alert variant="success" role="status">{message}</Alert>}
     {showCreate ? <>
       <p className="text-muted">Project members receive an invitation email when email is configured.</p>
       {error && <Alert variant="danger" role="alert">{error}</Alert>}

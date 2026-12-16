@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Alert, Button, Card, CardBody, Col, Form, Row, Spinner } from 'react-bootstrap'
 import { Link, useNavigate } from 'react-router-dom'
+import { toast } from 'react-toastify'
 import * as yup from 'yup'
 import signInImg from '@/assets/images/sign-in.svg'
 
@@ -25,7 +26,6 @@ const SetupAdmin = () => {
   const navigate = useNavigate()
   const [checking, setChecking] = useState(true)
   const [checkError, setCheckError] = useState('')
-  const [submitError, setSubmitError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [showPassword, setShowPassword] = useState(false)
   const [showSecret, setShowSecret] = useState(false)
@@ -52,12 +52,11 @@ const SetupAdmin = () => {
   }, [attempt, navigate])
 
   const createAdmin = handleSubmit(async (values) => {
-    setSubmitError('')
     try {
       await setupAdmin(values)
       navigate('/users')
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Unable to create the account. Please try again.')
+      toast.error(error instanceof Error ? error.message : 'Unable to create the account. Please try again.')
     }
   })
 
@@ -82,7 +81,6 @@ const SetupAdmin = () => {
         {checkError ? <Alert variant="danger" role="alert"><p className="mb-2">{checkError}</p><Button variant="outline-danger" size="sm" onClick={() => setAttempt((value) => value + 1)}>Try again</Button></Alert>
           : checking ? <div className="setup-admin-check" role="status"><Spinner size="sm" animation="border" /> Checking setup availability…</div>
           : <Form onSubmit={createAdmin} noValidate>
-            {submitError && <Alert variant="danger" role="alert">{submitError}</Alert>}
             <div className="setup-admin-fields">
               <Form.Group controlId="setup-name"><Form.Label>Full name</Form.Label><Form.Control {...register('name')} autoComplete="name" placeholder="Enter your full name" isInvalid={!!errors.name} /><Form.Control.Feedback type="invalid">{errors.name?.message}</Form.Control.Feedback></Form.Group>
               <Form.Group controlId="setup-phone"><Form.Label>Mobile number</Form.Label><Form.Control {...register('phone')} type="tel" autoComplete="tel" placeholder="Enter your mobile number" isInvalid={!!errors.phone} /><Form.Control.Feedback type="invalid">{errors.phone?.message}</Form.Control.Feedback></Form.Group>

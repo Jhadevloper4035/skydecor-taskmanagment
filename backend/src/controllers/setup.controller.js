@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env.js';
 import { User } from '../models/user.model.js';
 import { hashPassword } from '../services/password.service.js';
+import { firstValidationError, setupAdminValidation } from '../validators/user.validation.js';
 
 export async function setupStatus(req, res) {
   res.set('Cache-Control', 'no-store');
@@ -21,12 +22,9 @@ export async function setupAdmin(req, res) {
     return res.status(403).json({ error: { message: 'Setup unavailable or invalid setup secret' } });
   }
 
-  if (typeof name !== 'string' || !name.trim() || name.length > 120 ||
-      typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-      typeof phone !== 'string' || !phone.trim() || phone.length > 40 ||
-      typeof password !== 'string' || password.length < 8 || password.length > 128) {
-    return res.status(400).json({ error: { message: 'Enter a valid name, email, phone and password of 8 to 128 characters' } });
-  }
+  await Promise.all(setupAdminValidation.map((validator) => validator.run(req)));
+  const validationError = firstValidationError(req);
+  if (validationError) return res.status(400).json({ error: { message: validationError } });
 
   // The partial unique index prevents concurrent setup requests from creating two admins.
   await User.collection.createIndex({ role: 1 }, { name: 'one_admin_role', unique: true, partialFilterExpression: { role: 'admin' } });

@@ -170,7 +170,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
       setForm((value) => ({ ...value, attachments: [...value.attachments, ...attachments] }))
     } catch (e) {
       setUploadFailed(true)
-      setError(e instanceof Error ? e.message : 'Unable to upload attachments')
+      toast.error(e instanceof Error ? e.message : 'Unable to upload attachments')
     } finally {
       updatePendingUploads(-1)
     }
@@ -184,19 +184,19 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
     event.preventDefault()
     if (!token) return
     if (pendingUploadsRef.current > 0) {
-      setError('Please wait until attachments finish uploading before saving the task.')
+      toast.error('Please wait until attachments finish uploading before saving the task.')
       return
     }
     if (uploadFailed) {
-      setError('Attachment upload failed. Please upload the file again before saving the task.')
+      toast.error('Attachment upload failed. Please upload the file again before saving the task.')
       return
     }
     if ((!taskId || canReassign) && !form.assignee) {
-      setError('Please select an assignee')
+      toast.error('Please select an assignee')
       return
     }
     if (!taskId && !canAssignGeneral && !form.project) {
-      setError('Select a project where you are the owner or a collaborator.')
+      toast.error('Select a project where you are the owner or a collaborator.')
       return
     }
     setSaving(true)
@@ -232,7 +232,6 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : taskId ? 'Unable to update task' : 'Unable to create task'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)

@@ -9,6 +9,7 @@ import type { UserType } from '@/types/auth'
 import { FormEvent, useEffect, useState } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import { useNavigate, useParams } from 'react-router-dom'
+import { toast } from 'react-toastify'
 
 const privilegedRoles = ['admin']
 const nonReportingRoles = [...privilegedRoles, 'director']
@@ -34,7 +35,6 @@ const CreateUserPage = () => {
   const { user } = useAuthContext()
   const token = useAuthStore((state) => state.token)
   const loading = useUserManagementStore((state) => state.loading)
-  const storeError = useUserManagementStore((state) => state.error)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const users = useUserManagementStore((state) => state.users)
@@ -44,7 +44,6 @@ const CreateUserPage = () => {
   const updateUserInStore = useUserManagementStore((state) => state.updateUser)
   const [originalUser, setOriginalUser] = useState<UserType | null>(null)
   const [form, setForm] = useState(emptyForm)
-  const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [rolesLoading, setRolesLoading] = useState(true)
@@ -89,7 +88,6 @@ const CreateUserPage = () => {
   const createUser = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
-    setMessage('')
 
     setSaving(true)
     try {
@@ -105,14 +103,16 @@ const CreateUserPage = () => {
       if (userId) {
         if (!originalUser) throw new Error('User details have not loaded')
         await updateUserInStore(userId, { name: payload.name, email: payload.email, phone: payload.phone, designation: payload.designation, ...(payload.role !== originalUser.role ? { role: payload.role } : {}), ...(payload.manager !== (originalUser.manager || undefined) ? { manager: payload.manager || null } : {}), additionalDirectors: payload.additionalDirectors, status: payload.status, timezone: payload.timezone, ...(payload.department !== (originalUser.department || undefined) ? { department: payload.department || null } : {}) })
+        toast.success('User updated successfully')
         navigate('/users')
         return
       }
       const result = await createUserInStore(payload)
       setForm(emptyForm)
-      setMessage(result.meta.welcomeEmailQueued ? 'User created. Welcome email queued; delivery is not guaranteed.' : 'User created. Welcome email was not queued. Activate the account and configure email if needed, then send the welcome email from Users.')
+      if (result.meta.welcomeEmailQueued) toast.success('User created. Welcome email queued; delivery is not guaranteed.')
+      else toast.warning('User created. Welcome email was not queued. Activate the account and configure email if needed, then send the welcome email from Users.', { autoClose: false })
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to create user')
+      toast.error(e instanceof Error ? e.message : userId ? 'Unable to update user' : 'Unable to create user')
     } finally {
       setSaving(false)
     }
@@ -139,8 +139,7 @@ const CreateUserPage = () => {
               <p className="text-muted mb-0">{userId ? 'Update the user’s account and reporting details.' : 'The user will set their password using the welcome email.'}</p>
             </div>
           </div>
-          {(error || storeError) && <Alert variant="danger">{error || storeError}</Alert>}
-          {message && <Alert variant="success">{message}</Alert>}
+          {error && <Alert variant="danger">{error}</Alert>}
           <Form onSubmit={createUser}>
             <Row className="g-3">
               <Col xs={12}>

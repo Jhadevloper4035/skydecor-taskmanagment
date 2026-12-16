@@ -5,6 +5,7 @@ import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
+import { toast } from 'react-toastify'
 import { useUserManagementStore } from '@/store/userManagementStore'
 import type { UserType } from '@/types/auth'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
@@ -60,7 +61,6 @@ const UsersPage = () => {
   const token = useAuthStore((state) => state.token)
   const users = useUserManagementStore((state) => state.users)
   const loading = useUserManagementStore((state) => state.loading)
-  const storeError = useUserManagementStore((state) => state.error)
   const clearUsers = useUserManagementStore((state) => state.clearUsers)
   const fetchUsers = useUserManagementStore((state) => state.fetchUsers)
   const roles = useUserManagementStore((state) => state.roles)
@@ -170,10 +170,10 @@ const UsersPage = () => {
 
     try {
       await updateUserInStore(id, patch)
-      setMessage('User updated')
+      toast.success('User updated')
       return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to update user')
+      toast.error(e instanceof Error ? e.message : 'Unable to update user')
       return false
     }
   }
@@ -188,7 +188,7 @@ const UsersPage = () => {
   const resetPassword = async (event: FormEvent) => {
     event.preventDefault()
     if (!passwordUser) return
-    if (newPassword !== confirmPassword) { setPasswordError('Passwords do not match'); return }
+    if (newPassword !== confirmPassword) { setPasswordError('Passwords do not match'); toast.error('Passwords do not match'); return }
     setPasswordError('')
     setPasswordSaving(true)
     try {
@@ -199,7 +199,7 @@ const UsersPage = () => {
       if (isOwnAccount) useAuthStore.getState().clearSession()
       else setMessage(`Password changed for ${name}. Their existing sessions have been signed out.`)
     } catch (cause) {
-      setPasswordError(cause instanceof Error ? cause.message : 'Unable to change password')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to change password')
     } finally { setPasswordSaving(false) }
   }
 
@@ -333,7 +333,7 @@ const UsersPage = () => {
 
       <Card className="border-0 shadow-sm">
         <CardBody>
-          {(error || storeError) && <Alert variant="danger">{error || storeError}</Alert>}
+          {error && <Alert variant="danger">{error}</Alert>}
           {message && <Alert variant="success">{message}</Alert>}
           <Form className="rounded-3 border p-3 p-lg-4 mb-4" onSubmit={searchUsers}>
             <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
@@ -599,9 +599,8 @@ const UsersPage = () => {
           <Modal.Header closeButton={!passwordSaving}><Modal.Title>Reset password</Modal.Title></Modal.Header>
           <Modal.Body>
             <p className="text-muted">Set a new password for <strong>{passwordUser?.name}</strong>. Existing sessions will be signed out. Share the password securely.</p>
-            {passwordError && <Alert variant="danger" role="alert">{passwordError}</Alert>}
             <Form.Group className="mb-3" controlId="admin-new-password"><Form.Label>New password</Form.Label><Form.Control type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><Form.Text className="text-muted">Use 8 to 128 characters.</Form.Text></Form.Group>
-            <Form.Group controlId="admin-confirm-password"><Form.Label>Confirm password</Form.Label><Form.Control type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></Form.Group>
+            <Form.Group controlId="admin-confirm-password"><Form.Label>Confirm password</Form.Label><Form.Control type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setPasswordError('') }} isInvalid={Boolean(passwordError)} /><Form.Control.Feedback type="invalid">{passwordError}</Form.Control.Feedback></Form.Group>
           </Modal.Body>
           <Modal.Footer><Button variant="outline-secondary" type="button" onClick={closePasswordModal} disabled={passwordSaving}>Cancel</Button><Button type="submit" disabled={passwordSaving}>{passwordSaving ? 'Saving…' : 'Change password'}</Button></Modal.Footer>
         </Form>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Alert, Button, Card, CardBody, Col, Form, Row } from 'react-bootstrap'
 import ReactSelect from 'react-select'
+import { toast } from 'react-toastify'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import PageMetaData from '@/components/PageTitle'
 import InfoTooltip from '@/components/InfoTooltip'
@@ -22,8 +23,6 @@ export default function ProjectMeetingsPage() {
   const [projectError, setProjectError] = useState('')
   const [meetingType, setMeetingType] = useState<'online' | 'in-person'>('online')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
   const canSchedule = Boolean(user && user.role !== 'admin' && user.role !== 'superadmin')
 
   useEffect(() => {
@@ -47,20 +46,20 @@ export default function ProjectMeetingsPage() {
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!project || saving) {
-      if (!project) setError('Select a project')
+      if (!project) toast.error('Select a project')
       return
     }
     const form = event.currentTarget
     const data = new FormData(form)
-    setSaving(true); setError(''); setMessage('')
+    setSaving(true)
     try {
       await apiFetch(`/projects/${encodeURIComponent(project.value)}/meetings`, {
         method: 'POST', token,
         body: JSON.stringify({ title: data.get('title'), agenda: data.get('agenda'), startAt: new Date(String(data.get('startAt'))).toISOString(), durationMinutes: Number(data.get('durationMinutes')), meetingType, location: data.get('location') }),
       })
       form.reset(); setProject(null); setMeetingType('online')
-      setMessage('Meeting saved. Invitations will be processed; email requires configured SMTP.')
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to schedule meeting') }
+      toast.success('Meeting saved. Invitations will be processed; email requires configured SMTP.')
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Unable to schedule meeting') }
     finally { setSaving(false) }
   }
 
@@ -70,9 +69,7 @@ export default function ProjectMeetingsPage() {
       <h4 className="card-title mb-3">Schedule project meeting<InfoTooltip label="meeting invitations" text="Project members receive an invitation email when email is configured." /></h4>
       {!canSchedule && <Alert variant="info">Project owners and collaborators can schedule meetings. Admin access is read-only.</Alert>}
       {projectError && <Alert variant="danger" role="alert">{projectError}</Alert>}
-      {error && <Alert variant="danger" role="alert">{error}</Alert>}
-      {message && <Alert variant="success" role="status">{message}</Alert>}
-      <Form onSubmit={create} onReset={() => { setProject(null); setMeetingType('online'); setError(''); setMessage('') }}>
+      <Form onSubmit={create} onReset={() => { setProject(null); setMeetingType('online') }}>
         <Row className="g-3 align-items-start">
           <Form.Group as={Col} xs={12} controlId="project-meeting-project">
             <Form.Label className="fs-14 mb-1">Project</Form.Label><InfoTooltip label="meeting project" text="Select a project you own or collaborate on. Its active members and viewers will be invited." />

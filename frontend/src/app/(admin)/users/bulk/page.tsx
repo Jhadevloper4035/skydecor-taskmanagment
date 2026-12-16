@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent } from 'react'
+import { toast } from 'react-toastify'
 import { Alert, Button, Card, CardBody, Form, Table } from 'react-bootstrap'
 import PageMetaData from '@/components/PageTitle'
 import { apiFetch } from '@/helpers/api'
@@ -63,7 +64,7 @@ const BulkUsers = () => {
       const response = await apiFetch<{ data: Result[] }>('/users/bulk', { method: 'POST', body: JSON.stringify({ users: rows }) })
       setResults(response.data); setRows([])
       setMessage('Import finished. Review each row below. Upload a corrected file to retry failed rows.')
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Import failed. Check existing users before retrying.') }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Import failed. Check existing users before retrying.') }
     finally { setBusy(false) }
   }
 

@@ -171,7 +171,6 @@ const MyMeetings = () => {
       await load()
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to update team members'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -188,7 +187,6 @@ const MyMeetings = () => {
       await load()
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to save meeting details'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -208,7 +206,6 @@ const MyMeetings = () => {
       await load()
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to add meeting note'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -218,7 +215,7 @@ const MyMeetings = () => {
   const uploadNoteFiles = async (files: UploadFileType[]) => {
     if (!token || !files.length) return
     if (detailAttachments.length + files.length > 5) {
-      setError('A meeting note can have up to 5 attachments.')
+      toast.error('A meeting note can have up to 5 attachments.')
       return
     }
     setUploadingNote(true)
@@ -228,7 +225,7 @@ const MyMeetings = () => {
       const attachments = await uploadMultipartFiles<MeetingAttachment>(files, token, setUploadNoteProgress)
       setDetailAttachments((current) => [...current, ...attachments])
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to upload note attachments')
+      toast.error(e instanceof Error ? e.message : 'Unable to upload note attachments')
     } finally {
       setUploadingNote(false)
     }
@@ -249,7 +246,6 @@ const MyMeetings = () => {
       await load()
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to reschedule meeting'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)

@@ -156,11 +156,11 @@ const TaskDetail = () => {
     event.preventDefault()
     if (!token || !taskId || !note.title.trim() || !note.description.trim()) return
     if (uploadingNote) {
-      setError('Please wait until attachments finish uploading before saving the note.')
+      toast.error('Please wait until attachments finish uploading before saving the note.')
       return
     }
     if (uploadNoteFailed) {
-      setError('Attachment upload failed. Please upload the file again before saving the note.')
+      toast.error('Attachment upload failed. Please upload the file again before saving the note.')
       return
     }
     setSaving(true)
@@ -179,7 +179,6 @@ const TaskDetail = () => {
       toast.success('Task note added')
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to save note'
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -197,7 +196,7 @@ const TaskDetail = () => {
       setNote((value) => ({ ...value, attachments: [...value.attachments, ...attachments] }))
     } catch (e) {
       setUploadNoteFailed(true)
-      setError(e instanceof Error ? e.message : 'Unable to upload note attachments')
+      toast.error(e instanceof Error ? e.message : 'Unable to upload note attachments')
     } finally {
       setUploadingNote(false)
     }
@@ -214,7 +213,7 @@ const TaskDetail = () => {
       setSubmission((value) => ({ ...value, attachments: [...value.attachments, ...attachments] }))
     } catch (e) {
       setSubmissionUploadFailed(true)
-      setError(e instanceof Error ? e.message : 'Unable to upload submission attachments')
+      toast.error(e instanceof Error ? e.message : 'Unable to upload submission attachments')
     } finally {
       setSubmissionUploading(false)
     }
@@ -299,7 +298,6 @@ const TaskDetail = () => {
       toast.success('Task approved and completed')
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to update review status'
-      setError(message)
       toast.error(message)
     } finally {
       setReviewSaving(false)
@@ -310,11 +308,11 @@ const TaskDetail = () => {
     event.preventDefault()
     if (!token || !taskId || !submission.description.trim()) return
     if (submissionUploading) {
-      setError('Please wait until attachments finish uploading before submitting.')
+      toast.error('Please wait until attachments finish uploading before submitting.')
       return
     }
     if (submissionUploadFailed) {
-      setError('Attachment upload failed. Please upload the file again before submitting.')
+      toast.error('Attachment upload failed. Please upload the file again before submitting.')
       return
     }
     setReviewSaving(true)
@@ -331,7 +329,6 @@ const TaskDetail = () => {
       toast.success('Task submitted for approval')
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to submit task for approval'
-      setError(message)
       toast.error(message)
     } finally {
       setReviewSaving(false)
@@ -341,7 +338,7 @@ const TaskDetail = () => {
   const declineReview = async (event: FormEvent) => {
     event.preventDefault()
     if (!token || !taskId || !reviewComment.trim()) {
-      setError('Add a note explaining what needs to be completed before declining.')
+      toast.error('Add a note explaining what needs to be completed before declining.')
       return
     }
     setReviewSaving(true)
@@ -357,7 +354,6 @@ const TaskDetail = () => {
       toast.success('Task declined with review notes')
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unable to decline task'
-      setError(message)
       toast.error(message)
     } finally {
       setReviewSaving(false)

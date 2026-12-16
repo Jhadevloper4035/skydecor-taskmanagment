@@ -7,6 +7,7 @@ import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import InfoTooltip from '@/components/InfoTooltip'
 import { apiFetch } from '@/helpers/api'
 import { useAuthStore } from '@/store/authStore'
+import { toast } from 'react-toastify'
 
 type Person = { _id: string; name: string; role: string }
 type Department = { _id: string; name: string; code: string; manager?: Person }
@@ -19,7 +20,6 @@ const Departments = () => {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -39,7 +39,7 @@ const Departments = () => {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
-    setSaving(true); setError(''); setMessage('')
+    setSaving(true); setError('')
     try {
       await apiFetch<{ data: Department }>('/projects/departments', {
         method: 'POST', token, body: JSON.stringify({
@@ -48,11 +48,11 @@ const Departments = () => {
         }),
       })
       form.reset()
-      setMessage('Department created.')
+      toast.success('Department created.')
       if (page === 1) await load()
       else setPage(1)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to create department')
+      toast.error(cause instanceof Error ? cause.message : 'Unable to create department')
     } finally { setSaving(false) }
   }
 
@@ -61,7 +61,6 @@ const Departments = () => {
     <Row className="justify-content-center"><Col xl={11} xxl={10}>
     <PageBreadcrumb subName="User Management" title="Departments" />
     {error && <Alert variant="danger" role="alert">{error} <Button variant="link" size="sm" onClick={load}>Retry</Button></Alert>}
-    {message && <Alert variant="success" role="status">{message}</Alert>}
     {loading ? <p role="status">Loading departments…</p> : <>
       <Card className="border-0 shadow-sm mb-3"><CardBody className="p-3 p-lg-4">
         <div className="d-flex align-items-start justify-content-between gap-3 border-bottom pb-3 mb-4"><div><h4 className="card-title mb-1">Create Department</h4></div><span className="avatar-md rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center flex-shrink-0"><IconifyIcon icon="bx:buildings" className="fs-20" /></span></div>
