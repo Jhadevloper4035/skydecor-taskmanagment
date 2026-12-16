@@ -306,3 +306,28 @@
     color: $primary
   }
 }
+
+.user-reporting-select {
+  .react-select__input-container,
+  .react-select__option,
+  .react-select__single-value {
+    color: var(--bs-body-color);
+  }
+
+  .react-select__option--is-disabled {
+    color: var(--bs-secondary-color);
+  }
+
+  .react-select__option--is-selected {
+    color: #fff;
+    background-color: var(--bs-primary);
+  }
+
+  .react-select__multi-value {
+    background-color: var(--bs-tertiary-bg);
+  }
+
+  .react-select__multi-value__label {
+    color: var(--bs-body-color);
+  }
+}

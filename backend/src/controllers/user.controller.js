@@ -187,6 +187,8 @@ export async function createUser(req, res) {
   if (reportingTo === null) return res.status(400).json({ error: { message: 'Reporting relationships must be a list' } });
   if (suppliedReportingTo) userData.reportingTo = reportingTo;
   if (!suppliedReportingTo && userData.manager) userData.reportingTo = [...new Set([userData.manager, ...(userData.additionalDirectors || [])])];
+  const initialReports = new Set([userData.manager, ...(userData.additionalDirectors || []), ...(userData.reportingTo || [])].filter(Boolean).map(String));
+  if (initialReports.size > 1) return res.status(400).json({ error: { message: 'A user can report to only one person' } });
   const reportingError = await reportingToError(suppliedReportingTo ? userData.reportingTo : undefined, undefined);
   if (reportingError) return res.status(400).json({ error: { message: reportingError } });
   const managerError = suppliedReportingTo ? '' : await managerAssignmentError(userData.manager, role);
@@ -472,7 +474,8 @@ export async function updateUser(req, res) {
     return res.status(403).json({ error: { message: 'Only administrators can add additional directors' } });
   }
 
-  if (update.manager !== undefined || (!suppliedReportingTo && update.role !== undefined)) {
+  const adminClearingManager = ['admin', 'superadmin'].includes(req.user?.role) && update.manager === null;
+  if (!adminClearingManager && (update.manager !== undefined || (!suppliedReportingTo && update.role !== undefined))) {
     const managerError = await managerAssignmentError(
       update.manager === undefined ? currentUser.manager : update.manager,
       update.role || currentUser.role,
@@ -490,15 +493,20 @@ export async function updateUser(req, res) {
     if (update.reportingTo.length > 10) return res.status(400).json({ error: { message: 'A user can report to at most 10 people' } });
   }
 
+  const existingAssignments = new Set([currentUser.manager, ...(currentUser.additionalDirectors || []), ...(currentUser.reportingTo || [])].filter(Boolean).map(String));
+  const newAssignments = new Set([managerId, ...(additionalDirectors || []), ...(update.reportingTo ?? currentUser.reportingTo ?? [])].filter(Boolean).map(String));
+  const addedAssignments = [...newAssignments].filter((id) => !existingAssignments.has(id));
+  if (addedAssignments.length && (existingAssignments.size || newAssignments.size > 1)) {
+    return res.status(400).json({ error: { message: 'Remove the existing reporting person and save before assigning another' } });
+  }
+
   const managerChangeError = await managerCanChange(currentUser, update);
   if (managerChangeError) {
     return res.status(400).json({ error: { message: managerChangeError } });
   }
 
-  const previousReports = (currentUser.reportingTo === undefined
-    ? [currentUser.manager, ...(currentUser.additionalDirectors || [])]
-    : currentUser.reportingTo).filter(Boolean).map(String);
-  const nextReports = update.reportingTo === undefined ? previousReports : update.reportingTo.map(String);
+  const previousReports = [...existingAssignments];
+  const nextReports = [...newAssignments];
   const addedReports = nextReports.filter((id) => !previousReports.includes(id));
   const removedReports = previousReports.filter((id) => !nextReports.includes(id));
 
@@ -512,12 +520,22 @@ export async function updateUser(req, res) {
     if (emailChanged || phoneChanged) await recordAudit('user', currentUser._id, 'login-details-changed', req.user._id, 'User login details changed', session);
     if (roleChanged) await recordAudit('user', currentUser._id, 'role-changed', req.user._id, 'User role changed', session);
     if (departmentChanged) await recordAudit('user', currentUser._id, 'department-changed', req.user._id, 'User department assignment changed', session);
-    const user = await User.findByIdAndUpdate(req.params.id, update, {
-      returnDocument: 'after',
-      runValidators: true,
-      ...(session ? { session } : {}),
-    });
-    if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+    const options = { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) };
+    const reportingUpdate = update.manager !== undefined || update.reportingTo !== undefined || update.additionalDirectors !== undefined;
+    const unchangedArray = (field, values) => values.length
+      ? { [field]: values }
+      : { $or: [{ [field]: { $exists: false } }, { [field]: [] }] };
+    const user = reportingUpdate
+      ? await User.findOneAndUpdate({
+        _id: req.params.id,
+        $and: [
+          { manager: currentUser.manager || null },
+          unchangedArray('reportingTo', currentUser.reportingTo || []),
+          unchangedArray('additionalDirectors', currentUser.additionalDirectors || []),
+        ],
+      }, update, options)
+      : await User.findByIdAndUpdate(req.params.id, update, options);
+    if (!user) throw Object.assign(new Error(reportingUpdate ? 'Reporting assignment changed. Refresh and try again.' : 'User not found'), { statusCode: reportingUpdate ? 409 : 404 });
     if (lockingAccount || emailChanged || phoneChanged) {
       await revokeAllSessions(user._id, session);
       await PasswordResetOtp.deleteMany({ user: user._id }, session ? { session } : {});
@@ -530,7 +548,7 @@ export async function updateUser(req, res) {
       ? await mongoose.connection.transaction(updateWithAudit)
       : await updateWithAudit();
   } catch (error) {
-    if (error.statusCode === 404) return res.status(404).json({ error: { message: 'User not found' } });
+    if (error.statusCode === 404 || error.statusCode === 409) return res.status(error.statusCode).json({ error: { message: error.message } });
     throw error;
   }
 
