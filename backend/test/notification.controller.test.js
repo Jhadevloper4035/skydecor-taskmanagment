@@ -32,6 +32,7 @@ afterEach(() => {
 });
 
 test('old task-note notifications infer sender from the task note author', async () => {
+  const taskId = '507f1f77bcf86cd799439011';
   const noteTime = new Date('2026-07-31T18:15:45.000Z');
   let notificationQuery;
   let taskQuery;
@@ -54,7 +55,7 @@ test('old task-note notifications infer sender from the task note author', async
           {
             _id: 'notification-1',
             createdAt: noteTime.toISOString(),
-            metadata: { type: 'task.note', taskId: 'task-1' },
+            metadata: { type: 'task.note', taskId },
           },
         ]);
       },
@@ -63,13 +64,14 @@ test('old task-note notifications infer sender from the task note author', async
   Task.find = (query) => {
     taskQuery = query;
     return {
+      select() { return this; },
       populate() {
         return this;
       },
       lean() {
         return Promise.resolve([
           {
-            _id: 'task-1',
+            _id: taskId,
             createdBy: { name: 'Kavita Patel', role: 'manager' },
             notes: [{ createdAt: noteTime.toISOString(), createdBy: { name: 'Rohan Mehta', role: 'admin' } }],
           },
@@ -79,13 +81,25 @@ test('old task-note notifications infer sender from the task note author', async
   };
 
   const response = res();
-  await listUnreadNotifications({ user: { _id: 'user-1' } }, response);
+  await listUnreadNotifications({ user: { _id: 'user-1', role: 'admin' } }, response);
 
   assert.deepEqual(notificationQuery, { user: 'user-1', channel: 'in-app', status: { $in: ['sent', 'delivered'] } });
   assert.equal(response.body.unreadCount, 25);
-  assert.deepEqual(taskQuery, { _id: { $in: ['task-1'] } });
+  assert.deepEqual(taskQuery, { _id: { $in: [taskId] } });
   assert.equal(response.body.data[0].metadata.fromName, 'Rohan Mehta');
   assert.equal(response.body.data[0].metadata.fromRole, 'admin');
+});
+
+test('task notification content is hidden when the user no longer has task access', async () => {
+  const taskId = '507f1f77bcf86cd799439011';
+  Notification.countDocuments = async () => 1;
+  Notification.find = () => ({ sort() { return this; }, limit() { return this; }, lean: async () => [{ title: 'Confidential', body: 'Private update', metadata: { type: 'task.updated', taskId } }] });
+  Task.find = () => ({ select() { return this; }, lean: async () => [] });
+  const response = res();
+  await listUnreadNotifications({ user: { _id: 'user-1', role: 'admin' } }, response);
+  assert.equal(response.body.data[0].title, 'Task no longer available');
+  assert.equal(response.body.data[0].body, '');
+  assert.deepEqual(response.body.data[0].metadata, {});
 });
 
 test('notification history returns recent read and unread in-app notifications for the current user', async () => {

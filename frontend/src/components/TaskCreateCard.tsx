@@ -296,10 +296,11 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                   value={assigneeOptions.find((option) => option.value === form.assignee) ?? null}
                   onChange={(option) => setForm({ ...form, assignee: option?.value ?? '' })}
                   placeholder={!canAssignGeneral && !selectedProject ? 'Select a project first' : 'Search by name, email, or role'}
-                  isDisabled={!canAssignGeneral && !selectedProject}
+                  isDisabled={Boolean(taskId && form.status === 'Review') || (!canAssignGeneral && !selectedProject)}
                   isClearable
                   isSearchable
                 />
+                {taskId && form.status === 'Review' && <Form.Text>Approve or decline the submission before reassigning this task.</Form.Text>}
               </Form.Group>
             )}
             {canAssign && (!taskId || canAssignGeneral) && (

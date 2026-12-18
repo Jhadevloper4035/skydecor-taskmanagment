@@ -97,12 +97,38 @@ test('project events exclude people removed before the event is processed', asyn
   assert.deepEqual(recipients, ['owner']);
 });
 
+test('task outbox queues only recipients who can still see the task', async () => {
+  const models = [Milestone, Task, Meeting];
+  const originalMethods = models.map((model) => ({ find: model.find, updateOne: model.updateOne }));
+  const originalExists = Task.exists;
+  const taskId = '507f1f77bcf86cd799439011';
+  const event = { _id: 'event', recipients: ['allowed', 'removed'], title: 'Private', metadata: { type: 'task.updated', taskId } };
+  const queued = [];
+  try {
+    for (const model of models) {
+      model.find = () => ({ setOptions() { return this; }, select() { return this; }, limit() { return this; }, lean: async () => model === Task ? [{ _id: taskId, notificationOutbox: [event] }] : [] });
+      model.updateOne = async () => ({});
+    }
+    User.find = (filter) => filter.$or
+      ? { select() { return this; }, limit: async () => [] }
+      : { select: async () => [{ _id: 'allowed', role: 'admin', status: 'active' }, { _id: 'removed', role: 'sales', status: 'active' }] };
+    Task.exists = async (filter) => filter.$or ? null : { _id: taskId };
+    Notification.updateOne = async (filter) => { queued.push(filter.user); };
+    await processOtherNotifications();
+    assert.deepEqual(queued, ['allowed']);
+  } finally {
+    Task.exists = originalExists;
+    models.forEach((model, index) => { model.find = originalMethods[index].find; model.updateOne = originalMethods[index].updateOne; });
+  }
+});
+
 test('milestone and task events queue each recipient once per channel and survive a partial failure', async () => {
+  const taskExists = Task.exists;
   const models = [Milestone, Task, Meeting];
   const originalMethods = models.map((model) => ({ find: model.find, updateOne: model.updateOne }));
   const events = [
     { model: Milestone, _id: 'milestone-1', event: { _id: 'milestone-event', recipients: ['owner', 'viewer'], title: 'Milestone added', body: 'A milestone was added', metadata: { type: 'milestone.created', projectId: 'project-1', milestoneId: 'milestone-1' } } },
-    { model: Task, _id: 'task-1', event: { _id: 'task-event', recipients: ['owner', 'viewer'], title: 'Task status changed', body: 'Task is in progress', metadata: { type: 'task.status', taskId: 'task-1', status: 'In Progress' } } },
+    { model: Task, _id: '507f1f77bcf86cd799439011', event: { _id: 'task-event', recipients: ['owner', 'viewer'], title: 'Task status changed', body: 'Task is in progress', metadata: { type: 'task.status', taskId: '507f1f77bcf86cd799439011', status: 'In Progress' } } },
   ];
   const pending = new Set(events.map(({ event }) => event._id));
   const deliveries = new Map();
@@ -112,7 +138,8 @@ test('milestone and task events queue each recipient once per channel and surviv
       model.find = () => ({ setOptions() { return this; }, select() { return this; }, limit() { return this; }, lean: async () => events.filter((item) => item.model === model && pending.has(item.event._id)).map((item) => ({ _id: item._id, notificationOutbox: [item.event] })) });
       model.updateOne = async (_filter, update) => { pending.delete(update.$pull.notificationOutbox._id); };
     }
-    User.find = () => ({ select: async () => [{ _id: 'owner', email: 'owner@example.com' }, { _id: 'viewer', email: 'viewer@example.com' }] });
+    User.find = () => ({ select: async () => [{ _id: 'owner', email: 'owner@example.com', role: 'admin', status: 'active' }, { _id: 'viewer', email: 'viewer@example.com', role: 'admin', status: 'active' }] });
+    Task.exists = async () => true;
     Notification.updateOne = async (filter, update) => { if (!deliveries.has(filter.idempotencyKey)) deliveries.set(filter.idempotencyKey, update.$setOnInsert); };
     Notification.findOneAndUpdate = async (filter, update) => {
       if (failOnce && filter.idempotencyKey === 'Milestone-event:milestone-event:email:viewer') { failOnce = false; throw new Error('Temporary failure'); }
@@ -138,6 +165,7 @@ test('milestone and task events queue each recipient once per channel and surviv
       }
     }
   } finally {
+    Task.exists = taskExists;
     models.forEach((model, index) => { model.find = originalMethods[index].find; model.updateOne = originalMethods[index].updateOne; });
   }
 });
@@ -203,6 +231,7 @@ test('project meeting event only queues delivery for current project members', a
 });
 
 test('task reminders discard stale assignments and keep stable keys for retry', async () => {
+  const taskId = '507f1f77bcf86cd799439011';
   const models = [Milestone, Task, Meeting];
   const finds = models.map((model) => model.find);
   const taskExists = Task.exists;
@@ -210,20 +239,20 @@ test('task reminders discard stale assignments and keep stable keys for retry', 
   const update = Task.updateOne;
   const keys = [];
   let eligible = false;
-  const event = { _id: 'event', recipients: ['user'], title: 'Reminder', body: 'Submit work', metadata: { type: 'task.deadline-reminder', taskId: 'task', assigneeId: 'user', expectedDueAt: new Date(Date.now() + 3600000), reminderWindow: 'hour' } };
+  const event = { _id: 'event', recipients: ['user'], title: 'Reminder', body: 'Submit work', metadata: { type: 'task.deadline-reminder', taskId, assigneeId: 'user', expectedDueAt: new Date(Date.now() + 3600000), reminderWindow: 'hour' } };
   try {
-    for (const model of models) model.find = () => ({ setOptions() { return this; }, select() { return this; }, limit() { return this; }, lean: async () => model === Task ? [{ _id: 'task', notificationOutbox: [event] }] : [] });
+    for (const model of models) model.find = () => ({ setOptions() { return this; }, select() { return this; }, limit() { return this; }, lean: async () => model === Task ? [{ _id: taskId, notificationOutbox: [event] }] : [] });
     Task.exists = async () => eligible;
     User.exists = async () => true;
     Task.updateOne = async () => ({});
     Notification.updateOne = async (filter) => { keys.push(filter.idempotencyKey); };
-    User.find = () => ({ select: async () => [] });
+    User.find = () => ({ select: async () => [{ _id: 'user', role: 'admin', status: 'active' }] });
     await processOtherNotifications();
     assert.deepEqual(keys, []);
     eligible = true;
     await processOtherNotifications();
     await processOtherNotifications();
-    assert.deepEqual(keys, ['task-reminder:task:user:hour:in-app:user', 'task-reminder:task:user:hour:in-app:user']);
+    assert.deepEqual(keys, [`task-reminder:${taskId}:user:hour:in-app:user`, `task-reminder:${taskId}:user:hour:in-app:user`]);
   } finally {
     models.forEach((model, index) => { model.find = finds[index]; });
     Task.exists = taskExists;

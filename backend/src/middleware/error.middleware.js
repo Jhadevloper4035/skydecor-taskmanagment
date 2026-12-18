@@ -3,6 +3,9 @@ export function notFound(req, res) {
 }
 
 export function errorHandler(err, req, res, next) {
+  if (err.name === 'VersionError') {
+    return res.status(409).json({ error: { message: 'This record changed. Refresh and try again.' } });
+  }
   if (err.code === 11000 && (err.keyPattern?.phone || err.keyPattern?.email)) {
     return res.status(409).json({ error: { message: 'Email or mobile number is already in use' } });
   }

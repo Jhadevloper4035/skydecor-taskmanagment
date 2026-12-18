@@ -27,7 +27,7 @@ const originalProjectDistinct = Project.distinct;
 const originalProjectExists = Project.exists;
 const originalNotificationInsertMany = Notification.insertMany;
 const originalConnectionReadyState = mongoose.connection.readyState;
-const auditCreate = async () => ({});
+const auditCreate = async (data) => Array.isArray(data) ? [{}] : ({});
 AuditLog.create = auditCreate;
 
 test('archived tasks are visible and restorable only by their creator, with admin read-only monitoring', async () => {
@@ -339,7 +339,7 @@ test('task attachments require backend-issued upload token', async () => {
 
   try {
     const response = res();
-    await createTask(
+    await assert.rejects(createTask(
       {
         user: { _id: adminId, role: 'admin' },
         body: {
@@ -349,15 +349,70 @@ test('task attachments require backend-issued upload token', async () => {
         },
       },
       response,
-    );
-
-    assert.equal(response.statusCode, 201);
-    assert.equal(saved.attachments.length, 0);
-    assert.equal(response.body.data.attachments.length, 0);
+    ), { statusCode: 400 });
+    assert.equal(saved, undefined);
   } finally {
     Task.prototype.save = originalSave;
     Task.prototype.populate = originalPopulate;
   }
+});
+
+test('reassignment is blocked until a pending review is decided', async () => {
+  const task = { _id: 'task-1', createdBy: 'owner-1', accountableOwner: 'owner-1', assignee: 'member-1', status: 'Review' };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const response = res();
+  await updateTask({ user: { _id: 'owner-1', role: 'manager' }, params: { id: 'task-1' }, body: { assignee: 'member-2' } }, response);
+  assert.equal(response.statusCode, 409);
+  assert.equal(task.assignee, 'member-1');
+});
+
+test('a legacy submission from a previous assignee cannot be approved', async () => {
+  const task = { _id: 'task-1', createdBy: 'owner-1', accountableOwner: 'owner-1', assignee: 'member-2', status: 'Review', reviewSubmissions: [{ submittedBy: 'member-1', decision: 'pending' }] };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  const response = res();
+  await updateTask({ user: { _id: 'owner-1', role: 'manager' }, params: { id: 'task-1' }, body: { status: 'Done' } }, response);
+  assert.equal(response.statusCode, 409);
+  assert.equal(task.reviewSubmissions[0].decision, 'pending');
+});
+
+test('task saves include a version check for submissions and reassignment', () => {
+  const user = new mongoose.Types.ObjectId();
+  const initial = new Task({ title: 'Task', assignee: user, createdBy: user, status: 'In Progress' }).toObject();
+  initial.__v = 3;
+  for (const change of ['submission', 'reassignment']) {
+    const task = Task.hydrate(initial);
+    if (change === 'submission') {
+      task.status = 'Review';
+      task.reviewSubmissions.push({ description: 'Submitted work', submittedBy: user });
+    } else {
+      task.assignee = new mongoose.Types.ObjectId();
+      task.assignments.push({ action: 'reassigned', assignee: task.assignee, actor: user });
+    }
+    const [filter] = task.$__delta();
+    assert.equal(filter.__v, 3);
+  }
+});
+
+test('child task responses hide inaccessible parent details and old parent-title history', async () => {
+  const parentId = new mongoose.Types.ObjectId();
+  let calls = 0;
+  const task = { _id: 'child', parentTask: parentId, activity: [{ type: 'delegated', details: 'Delegated from parent task "Confidential"' }], populate: async () => {} };
+  Task.findOne = () => ++calls === 1 ? Promise.resolve(task) : { select() { return this; }, lean: async () => null };
+  const response = res();
+  await getTask({ user: { _id: 'admin-1', role: 'admin' }, params: { id: 'child' } }, response);
+  assert.equal(response.body.data.parentTask, undefined);
+  assert.equal(response.body.data.activity[0].details, 'Delegated task created');
+});
+
+test('invalid submission attachments fail before the task is changed', async () => {
+  const task = { _id: 'task-1', assignee: 'member-1', status: 'In Progress', reviewSubmissions: [], save: async () => { throw new Error('unexpected save'); } };
+  Task.findOne = async () => task;
+  User.find = () => ({ select() { return this; }, limit: async () => [] });
+  await assert.rejects(submitTaskForReview({ user: { _id: 'member-1', role: 'sales' }, params: { id: 'task-1' }, body: { description: 'Evidence', attachments: [{ key: 'uploads/bad', attachmentToken: 'invalid' }] } }, res()), { statusCode: 400 });
+  assert.equal(task.status, 'In Progress');
+  assert.deepEqual(task.reviewSubmissions, []);
 });
 
 test('new tasks cannot bypass review by starting as done', async () => {
@@ -905,6 +960,9 @@ test('task owner can update a delegated task and add notes', async () => {
 });
 
 test('delegation creates a linked child without changing parent accountability', async () => {
+  const originalTransaction = mongoose.connection.transaction;
+  const session = {};
+  mongoose.connection.transaction = async (callback) => callback(session);
   const parentId = new mongoose.Types.ObjectId();
   const managerId = new mongoose.Types.ObjectId();
   const leadId = new mongoose.Types.ObjectId();
@@ -917,7 +975,7 @@ test('delegation creates a linked child without changing parent accountability',
     accountableOwner: managerId,
     assignments: [],
     activity: [],
-    save: async () => {},
+    save: async (options) => { assert.equal(options.session, session); },
   };
   User.find = () => ({
     select() {
@@ -932,7 +990,8 @@ test('delegation creates a linked child without changing parent accountability',
   const originalSave = Task.prototype.save;
   const originalPopulate = Task.prototype.populate;
   let child;
-  Task.prototype.save = async function save() {
+  Task.prototype.save = async function save(options) {
+    assert.equal(options.session, session);
     child = this;
   };
   Task.prototype.populate = async () => {};
@@ -953,15 +1012,32 @@ test('delegation creates a linked child without changing parent accountability',
     assert.equal(String(child.assignee), String(leadId));
     assert.equal(String(child.accountableOwner), String(managerId));
     assert.equal(child.assignments[0].action, 'delegated');
-    assert.equal(child.activity[1].details, 'Delegated from parent task "Parent task"');
+    assert.equal(child.activity[1].details, 'Delegated task created');
     assert.equal(String(parent.assignee), String(managerId));
     assert.equal(String(parent.accountableOwner), String(managerId));
     assert.equal(parent.activity[0].type, 'delegated');
     assert.equal(parent.activity[0].details, 'Delegated work to Unknown user (Team Lead)');
   } finally {
+    mongoose.connection.transaction = originalTransaction;
     Task.prototype.save = originalSave;
     Task.prototype.populate = originalPopulate;
   }
+});
+
+test('delegation retries with the same key return the original child', async () => {
+  const parentId = new mongoose.Types.ObjectId();
+  const body = { title: 'Child', assignee: String(new mongoose.Types.ObjectId()) };
+  const hash = createHash('sha256').update(JSON.stringify([String(parentId), body])).digest('hex');
+  const previous = { _id: 'child-1', creationRequestHash: hash, populate: async () => {} };
+  Task.findOne = () => ({ setOptions() { return this; }, select: async () => previous });
+  const request = { user: { _id: 'owner', role: 'manager' }, params: { id: String(parentId) }, body, get: () => 'retry-key-123456789' };
+  const response = res();
+  await delegateTask(request, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.data._id, 'child-1');
+  const changed = res();
+  await delegateTask({ ...request, body: { ...body, title: 'Changed' } }, changed);
+  assert.equal(changed.statusCode, 409);
 });
 
 test('assignee can change progress, while a read-only viewer cannot', async () => {
@@ -1284,6 +1360,8 @@ test('delegated tasks cannot override the parent project', async () => {
 });
 
 test('delegated project tasks inherit the project and keep their creator as reviewer', async () => {
+  const originalTransaction = mongoose.connection.transaction;
+  mongoose.connection.transaction = async (callback) => callback({});
   const projectId = new mongoose.Types.ObjectId();
   const creatorId = new mongoose.Types.ObjectId();
   const ownerId = new mongoose.Types.ObjectId();
@@ -1306,6 +1384,7 @@ test('delegated project tasks inherit the project and keep their creator as revi
     assert.equal(String(child.createdBy), String(creatorId));
     assert.equal(String(child.accountableOwner), String(ownerId));
   } finally {
+    mongoose.connection.transaction = originalTransaction;
     Task.prototype.save = originalSave;
     Task.prototype.populate = originalPopulate;
   }
@@ -1797,7 +1876,7 @@ test('assigned user can add timestamped task note', async () => {
       body: {
         title: 'Progress update',
         description: 'API work is ready for review.',
-        attachments: [attachment, { key: 'uploads/document/fake.pdf', checksum: 'bad', attachmentToken: 'bad' }],
+        attachments: [attachment],
       },
     },
     response,

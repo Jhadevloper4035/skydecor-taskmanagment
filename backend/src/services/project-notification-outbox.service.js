@@ -7,6 +7,7 @@ import { currentReminderFilter } from './meeting-reminder.service.js';
 import { currentTaskReminderFilter } from './task-reminder.service.js';
 import { User } from '../models/user.model.js';
 import { registerWorker, runMonitoredWorker } from './service-monitor.service.js';
+import { canAccessTask } from './task-access.service.js';
 
 export async function processProjectNotifications() {
   const projects = await Project.find({ 'notificationOutbox._id': { $exists: true } })
@@ -42,6 +43,12 @@ export async function processOtherNotifications() {
         for (const event of document.notificationOutbox) {
           try {
             let recipients = event.recipients;
+            if (model === Task) {
+              const users = await User.find({ _id: { $in: recipients }, status: 'active' }).select('_id role status');
+              const eligible = await Promise.all(users.map(async (user) => await canAccessTask(user, document._id) ? String(user._id) : null));
+              const allowed = new Set(eligible.filter(Boolean));
+              recipients = recipients.filter((recipient) => allowed.has(String(recipient)));
+            }
             if (model === Task && event.metadata?.type === 'task.deadline-reminder') {
               const [current, activeUser] = await Promise.all([Task.exists(currentTaskReminderFilter(document._id, event.metadata)), User.exists({ _id: event.metadata.assigneeId, status: 'active' })]);
               if (!current || !activeUser) {

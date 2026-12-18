@@ -154,7 +154,7 @@ const taskSchema = new mongoose.Schema(
     archivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     archiveReason: { type: String, trim: true, maxlength: 1000 },
   },
-  { timestamps: true },
+  { timestamps: true, optimisticConcurrency: true },
 );
 
 taskSchema.index({ project: 1, milestone: 1, archivedAt: 1 });

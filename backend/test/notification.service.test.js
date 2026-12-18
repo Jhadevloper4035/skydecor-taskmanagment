@@ -16,6 +16,7 @@ const originalNotificationFindOneAndUpdate = Notification.findOneAndUpdate;
 const originalNotificationUpdateOne = Notification.updateOne;
 const originalNotificationUpdateMany = Notification.updateMany;
 const originalConnectionReadyState = mongoose.connection.readyState;
+const originalTaskExists = Task.exists;
 
 afterEach(() => {
   User.find = originalUserFind;
@@ -25,6 +26,7 @@ afterEach(() => {
   Notification.updateOne = originalNotificationUpdateOne;
   Notification.updateMany = originalNotificationUpdateMany;
   mongoose.connection.readyState = originalConnectionReadyState;
+  Task.exists = originalTaskExists;
 });
 
 test('email notification records a successful SMTP delivery for an active user', async () => {
@@ -33,8 +35,9 @@ test('email notification records a successful SMTP delivery for an active user',
   let message;
   User.find = (query) => {
     assert.deepEqual(query, { _id: { $in: ['user-1'] }, status: 'active' });
-    return { select: async () => [{ _id: 'user-1', email: 'person@example.com' }] };
+    return { select: async () => [{ _id: 'user-1', email: 'person@example.com', role: 'admin', status: 'active' }] };
   };
+  Task.exists = async () => ({ _id: '507f1f77bcf86cd799439011' });
   Notification.findOneAndUpdate = async (...args) => {
     calls.push(args);
     return calls.length === 1
@@ -62,6 +65,21 @@ test('email notification records a successful SMTP delivery for an active user',
   assert.ok(existsSync(message.attachments[0].path));
   assert.equal(update.filter.status, 'processing');
   assert.equal(update.document.$set.status, 'sent');
+});
+
+test('pending task email is cancelled when the recipient no longer has access', async () => {
+  const taskId = '507f1f77bcf86cd799439011';
+  let sent = false;
+  let update;
+  User.find = () => ({ select: async () => [{ _id: 'user-1', email: 'person@example.com', status: 'active', role: 'admin' }] });
+  Task.exists = async () => null;
+  Notification.findOneAndUpdate = async (_filter, change) => change.$setOnInsert
+    ? { _id: 'email-1', status: 'pending' }
+    : { _id: 'email-1', status: 'processing', metadata: { type: 'task.updated', taskId } };
+  Notification.updateOne = async (_filter, change) => { update = change; };
+  await sendEmailNotifications(['user-1'], { title: 'Private', metadata: { type: 'task.updated', taskId }, idempotencyKey: 'task-event' }, { sendMail: async () => { sent = true; } });
+  assert.equal(sent, false);
+  assert.equal(update.$set.status, 'cancelled');
 });
 
 test('project meeting email keeps invitation details and embeds the logo', async () => {

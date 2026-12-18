@@ -2,7 +2,9 @@
 
 Small Express + Mongoose API for task management.
 
-MongoDB must run as a replica set (including a single-node replica set for development). Sensitive user changes and their audit records use transactions, so they fail safely on a standalone server.
+MongoDB must run as a replica set (including a single-node replica set for development). Sensitive user changes and their audit records, and task delegations with their parent history and audit records, use transactions, so they fail safely on a standalone server.
+
+Task delegation clients can send an `Idempotency-Key` of 16 to 128 letters, digits, underscores or hyphens. Reuse the same key and request body when retrying an uncertain response; changing the parent or body with the same key returns a conflict.
 
 ## Run Locally
 

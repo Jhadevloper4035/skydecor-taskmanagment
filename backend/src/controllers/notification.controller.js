@@ -4,9 +4,23 @@ import mongoose from 'mongoose';
 import { User } from '../models/user.model.js';
 import { env } from '../config/env.js';
 import { recordAudit } from '../services/audit.service.js';
+import { taskQueryFor } from '../services/task-access.service.js';
 
 const UNREAD_STATUSES = ['sent', 'delivered'];
 const MONITOR_ROLES = ['superadmin'];
+
+async function hideInaccessibleTasks(notifications, user) {
+  const isTaskNotification = (item) => Boolean(item.metadata?.taskId) || String(item.metadata?.type || '').startsWith('task.');
+  const taskIds = [...new Set(notifications.filter(isTaskNotification).map((item) => String(item.metadata?.taskId || '')))];
+  if (!taskIds.length) return notifications;
+  const validIds = taskIds.filter((id) => mongoose.isValidObjectId(id));
+  const tasks = validIds.length ? await Task.find(await taskQueryFor(user, { _id: { $in: validIds } })).select('_id').lean() : [];
+  const visible = new Set(tasks.map((task) => String(task._id)));
+  return notifications.map((item) => {
+    if (!isTaskNotification(item) || visible.has(String(item.metadata?.taskId || ''))) return item;
+    return { ...item, title: 'Task no longer available', body: '', metadata: {} };
+  });
+}
 
 function senderFrom(user) {
   if (!user) return null;
@@ -65,13 +79,13 @@ export async function listUnreadNotifications(req, res) {
     .limit(20)
     .lean(), Notification.countDocuments(filter)]);
 
-  return res.json({ data: await withSenderMetadata(notifications), unreadCount });
+  return res.json({ data: await withSenderMetadata(await hideInaccessibleTasks(notifications, req.user)), unreadCount });
 }
 
 export async function listReminderNotifications(req, res) {
   const reminders = await Notification.find({ user: req.user._id, channel: 'in-app', status: { $in: UNREAD_STATUSES }, 'metadata.type': { $in: ['task.deadline-reminder', 'meeting.reminder', 'meeting.manual-reminder'] } })
     .select('title body metadata createdAt').sort({ createdAt: -1, _id: -1 }).limit(10).lean();
-  return res.json({ data: reminders });
+  return res.json({ data: await hideInaccessibleTasks(reminders, req.user) });
 }
 
 export async function listNotificationHistory(req, res) {
@@ -83,7 +97,7 @@ export async function listNotificationHistory(req, res) {
     .limit(1000)
     .lean();
 
-  return res.json({ data: await withSenderMetadata(notifications) });
+  return res.json({ data: await withSenderMetadata(await hideInaccessibleTasks(notifications, req.user)) });
 }
 
 export async function markNotificationsRead(req, res) {

@@ -11,6 +11,7 @@ import { Project } from '../models/project.model.js';
 import { Task } from '../models/task.model.js';
 import { currentTaskReminderFilter } from './task-reminder.service.js';
 import { registerWorker, runMonitoredWorker } from './service-monitor.service.js';
+import { canAccessTask } from './task-access.service.js';
 
 const MAX_EMAIL_ATTEMPTS = 5;
 const EMAIL_RETRY_BASE_MS = 5 * 60 * 1000;
@@ -118,6 +119,10 @@ async function deliverEmail(delivery, user, mailer, now = new Date()) {
   if (!claimed) return false;
 
   try {
+    if ((claimed.metadata?.taskId || String(claimed.metadata?.type || '').startsWith('task.')) && !(await canAccessTask(user, claimed.metadata.taskId))) {
+      await Notification.updateOne({ _id: claimed._id, status: 'processing' }, { $set: { status: 'cancelled' }, $unset: { nextAttemptAt: 1, failureCode: 1 } });
+      return false;
+    }
     if (claimed.metadata?.type === 'task.deadline-reminder') {
       const current = await Task.exists(currentTaskReminderFilter(claimed.metadata.taskId, claimed.metadata));
       if (!current || String(user._id) !== String(claimed.metadata.assigneeId)) {
@@ -201,7 +206,7 @@ export async function queueWelcomeEmail(user, reportingPersonId, mailer = mailTr
 
 export async function sendEmailNotifications(ids, payload, mailer = mailTransporter()) {
   if (!mailer) return;
-  const users = await User.find({ _id: { $in: ids }, status: 'active' }).select('email');
+  const users = await User.find({ _id: { $in: ids }, status: 'active' }).select('email role status');
   await Promise.all(users.filter((user) => user.email).map(async (user) => {
     const delivery = await createEmailDelivery(user, payload);
     if (delivery.status === 'sent') return;
@@ -238,7 +243,7 @@ export async function retryEmailNotifications(mailer = mailTransporter(), now = 
   }).sort({ createdAt: 1 }).limit(100).lean();
   if (!deliveries.length) return 0;
 
-  const users = await User.find({ _id: { $in: deliveries.map((delivery) => delivery.user) }, status: 'active' }).select('email');
+  const users = await User.find({ _id: { $in: deliveries.map((delivery) => delivery.user) }, status: 'active' }).select('email role status');
   const usersById = new Map(users.filter((user) => typeof user.email === 'string' && user.email.trim()).map((user) => [String(user._id), user]));
   const outcomes = await Promise.all(deliveries.map((delivery) => {
     const user = usersById.get(String(delivery.user));

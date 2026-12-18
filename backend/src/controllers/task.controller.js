@@ -3,12 +3,13 @@ import { Milestone } from '../models/milestone.model.js';
 import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
 import { AuditLog } from '../models/audit-log.model.js';
-import { allDescendantIds, descendantIds, directReports } from '../services/hierarchy.service.js';
+import { allDescendantIds, directReports } from '../services/hierarchy.service.js';
 import { recordAudit } from '../services/audit.service.js';
 import { addNotificationEvent } from '../models/notification-outbox.js';
 import { signAttachmentUrls, trustedAttachment } from '../services/upload.service.js';
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
+import { taskQueryFor } from '../services/task-access.service.js';
 
 const TASK_MANAGEMENT_ADMIN_ROLES = ['admin', 'superadmin'];
 const TASK_MONITORING_ROLES = ['admin', 'superadmin'];
@@ -66,28 +67,6 @@ function monthRange(value) {
   };
 }
 
-async function taskQueryFor(user, extra = {}) {
-  if (canMonitorAllTasks(user)) return extra;
-  const visibleUserIds = await descendantIds(user._id);
-  const visibility = [
-    { assignee: { $in: visibleUserIds } },
-    { createdBy: { $in: visibleUserIds } },
-    { accountableOwner: user._id },
-    { collaborators: user._id },
-    { accessUsers: user._id },
-  ];
-  if (canAssignTasks(user)) {
-    visibility.push(
-      { assignments: { $elemMatch: { assignee: user._id } } },
-      { assignments: { $elemMatch: { previousAssignee: user._id } } },
-    );
-  }
-  return {
-    ...extra,
-    $or: visibility,
-  };
-}
-
 function cleanLabels(labels) {
   return (Array.isArray(labels) ? labels : String(labels || '').split(','))
     .map((label) => String(label).trim())
@@ -96,10 +75,11 @@ function cleanLabels(labels) {
 }
 
 function cleanAttachments(attachments) {
-  return (Array.isArray(attachments) ? attachments : [])
-    .map(trustedAttachment)
-    .filter(Boolean)
-    .slice(0, 10)
+  const verified = (Array.isArray(attachments) ? attachments : []).map(trustedAttachment);
+  if (verified.some((attachment) => !attachment)) {
+    throw Object.assign(new Error('Upload valid attachments before saving.'), { statusCode: 400 });
+  }
+  return verified.slice(0, 10)
     .map(({ key, contentType, originalName, size, checksum }) => ({ key, contentType, originalName, size, checksum }));
 }
 
@@ -188,7 +168,6 @@ function populateTask(task) {
     { path: 'department', select: 'name code manager' },
     { path: 'project', select: 'name code department owner members' },
     { path: 'milestone', select: 'name dueDate status project' },
-    { path: 'parentTask', select: 'ticketNumber title status assignee accountableOwner' },
     { path: 'completedBy', select: 'name email role status' },
     { path: 'submittedForReviewBy', select: 'name email role status' },
     { path: 'reviewSubmissions.submittedBy', select: 'name email role status' },
@@ -205,6 +184,12 @@ function populateTask(task) {
 
 async function taskData(task) {
   const data = typeof task.toObject === 'function' ? task.toObject() : { ...task };
+  if (data.parentTask) {
+    data.activity = (data.activity || []).map((entry) => entry.type === 'delegated' && String(entry.details || '').startsWith('Delegated from parent task')
+      ? { ...entry, details: 'Delegated task created' }
+      : entry);
+  }
+  delete data.parentTask;
   delete data.notificationOutbox;
   delete data.creationRequestKey;
   delete data.creationRequestHash;
@@ -627,7 +612,12 @@ export async function getTask(req, res) {
   }
 
   await populateTask(task);
-  return res.json({ data: await taskData(task) });
+  const data = await taskData(task);
+  if (task.parentTask) {
+    const parent = await Task.findOne(await taskQueryFor(req.user, { _id: task.parentTask })).select('ticketNumber title status assignee accountableOwner').lean();
+    if (parent) data.parentTask = parent;
+  }
+  return res.json({ data });
 }
 
 export async function listTaskChildren(req, res) {
@@ -756,6 +746,9 @@ export async function updateTask(req, res) {
   if (previousStatus === 'Review' && req.body.status !== undefined && req.body.status !== 'Done') {
     return res.status(409).json({ error: { message: 'Approve or decline the submission before changing the task status' } });
   }
+  if (previousStatus === 'Review' && req.body.assignee !== undefined && userId(req.body.assignee) !== userId(task.assignee)) {
+    return res.status(409).json({ error: { message: 'Approve or decline the submission before reassigning this task' } });
+  }
   if (req.body.status !== undefined && !['Review', 'Done'].includes(req.body.status) && userId(req.user) !== userId(task.assignee) && !canEditTaskDetails(req.user, task)) {
     return res.status(403).json({ error: { message: 'Only the assigned user can change task status' } });
   }
@@ -773,6 +766,9 @@ export async function updateTask(req, res) {
     if (approvalComment.length > 2000) return res.status(400).json({ error: { message: 'Approval message is too long' } });
     const submission = latestPendingSubmission(task);
     if (!submission) return res.status(409).json({ error: { message: 'The assignee must submit work before a review decision' } });
+    if (userId(submission.submittedBy) !== userId(task.assignee)) {
+      return res.status(409).json({ error: { message: 'Decline this submission and ask the current assignee to submit their work' } });
+    }
     submission.decision = 'approved';
     submission.decisionComment = approvalComment;
     submission.decidedBy = req.user._id;
@@ -966,6 +962,18 @@ export async function delegateTask(req, res) {
     return res.status(403).json({ error: { message: 'Forbidden' } });
   }
 
+  const requestKey = req.get?.('Idempotency-Key');
+  if (requestKey !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(requestKey)) return res.status(400).json({ error: { message: 'Invalid idempotency key' } });
+  const requestHash = requestKey ? createHash('sha256').update(JSON.stringify([req.params.id, req.body])).digest('hex') : undefined;
+  if (requestKey) {
+    const previous = await Task.findOne({ createdBy: req.user._id, creationRequestKey: requestKey }).setOptions({ withArchived: true }).select('+creationRequestHash');
+    if (previous) {
+      if (previous.creationRequestHash !== requestHash) return res.status(409).json({ error: { message: 'This idempotency key was used for a different request' } });
+      await populateTask(previous);
+      return res.status(200).json({ data: await taskData(previous) });
+    }
+  }
+
   const parentTask = await Task.findOne(await taskQueryFor(req.user, { _id: req.params.id }));
   if (!parentTask) return res.status(404).json({ error: { message: 'Task not found' } });
   if (parentTask.status === 'Done') return res.status(409).json({ error: { message: 'Completed tasks cannot be delegated' } });
@@ -1001,25 +1009,36 @@ export async function delegateTask(req, res) {
     department: parentTask.department,
     project: parentTask.project,
     milestone: parentTask.milestone,
+    ...(requestKey && { creationRequestKey: requestKey, creationRequestHash: requestHash }),
   });
   const structureError = await applyTaskStructure(task, req.body, req.user);
   if (structureError) return res.status(400).json({ error: { message: structureError } });
   patchTask(task, { ...req.body, status: undefined }, req.user._id);
   addAssignment(task, 'delegated', assignee._id, req.user._id, undefined, String(req.body.assignmentReason || '').trim());
   addActivity(task, 'created', req.user._id, 'Delegated task created');
-  addActivity(task, 'delegated', req.user._id, `Delegated from parent task "${parentTask.title || 'Untitled'}"`);
+  addActivity(task, 'delegated', req.user._id, 'Delegated task created');
   addActivity(parentTask, 'delegated', req.user._id, `Delegated work to ${userLabel(assignee)}`);
   addNotificationEvent(task, [task.assignee, task.accountableOwner, ...(task.collaborators || [])].filter((user) => userId(user) !== userId(req.user)), {
     title: `Delegated task: ${task.ticketNumber || task._id}`,
     body: `${req.user.name || 'A task owner'} delegated "${task.title}". Open the task to view the details.`,
     metadata: notificationMetadata('task.delegated', task._id, req.user),
   });
-  await task.save();
-  await parentTask.save();
-  await Promise.all([
-    recordAudit('task', task._id, 'delegated', req.user._id, 'Delegated task created'),
-    recordAudit('task', parentTask._id, 'delegated', req.user._id, 'Delegated work created'),
-  ]);
+  try {
+    await mongoose.connection.transaction(async (session) => {
+      await task.save({ session });
+      await parentTask.save({ session });
+      await recordAudit('task', task._id, 'delegated', req.user._id, 'Delegated task created', session);
+      await recordAudit('task', parentTask._id, 'delegated', req.user._id, 'Delegated work created', session);
+    });
+  } catch (error) {
+    if (requestKey && error.code === 11000 && error.keyPattern?.creationRequestKey) {
+      const previous = await Task.findOne({ createdBy: req.user._id, creationRequestKey: requestKey }).setOptions({ withArchived: true }).select('+creationRequestHash');
+      if (!previous || previous.creationRequestHash !== requestHash) return res.status(409).json({ error: { message: 'This idempotency key was used for a different request' } });
+      await populateTask(previous);
+      return res.status(200).json({ data: await taskData(previous) });
+    }
+    throw error;
+  }
   await populateTask(task);
   return res.status(201).json({ data: await taskData(task) });
 }
