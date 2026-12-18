@@ -308,6 +308,10 @@
 }
 
 .user-reporting-select {
+  .react-select__control {
+    min-width: 0;
+  }
+
   .react-select__input-container,
   .react-select__option,
   .react-select__single-value {

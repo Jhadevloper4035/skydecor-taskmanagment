@@ -188,6 +188,7 @@ export async function createUser(req, res) {
   if (suppliedReportingTo) userData.reportingTo = reportingTo;
   if (!suppliedReportingTo && userData.manager) userData.reportingTo = [...new Set([userData.manager, ...(userData.additionalDirectors || [])])];
   const initialReports = new Set([userData.manager, ...(userData.additionalDirectors || []), ...(userData.reportingTo || [])].filter(Boolean).map(String));
+  if (role === 'director' && initialReports.size) return res.status(400).json({ error: { message: 'Directors cannot report to another person' } });
   if (initialReports.size > 1) return res.status(400).json({ error: { message: 'A user can report to only one person' } });
   const reportingError = await reportingToError(suppliedReportingTo ? userData.reportingTo : undefined, undefined);
   if (reportingError) return res.status(400).json({ error: { message: reportingError } });
@@ -496,8 +497,15 @@ export async function updateUser(req, res) {
   const existingAssignments = new Set([currentUser.manager, ...(currentUser.additionalDirectors || []), ...(currentUser.reportingTo || [])].filter(Boolean).map(String));
   const newAssignments = new Set([managerId, ...(additionalDirectors || []), ...(update.reportingTo ?? currentUser.reportingTo ?? [])].filter(Boolean).map(String));
   const addedAssignments = [...newAssignments].filter((id) => !existingAssignments.has(id));
-  if (addedAssignments.length && (existingAssignments.size || newAssignments.size > 1)) {
-    return res.status(400).json({ error: { message: 'Remove the existing reporting person and save before assigning another' } });
+  if (role === 'director' && newAssignments.size && (currentUser.role !== 'director' || addedAssignments.length)) {
+    return res.status(400).json({ error: { message: 'Directors cannot report to another person' } });
+  }
+  if (addedAssignments.length && newAssignments.size > 1) {
+    return res.status(400).json({ error: { message: 'A user can report to only one person' } });
+  }
+  if (!suppliedReportingTo && update.manager && String(update.manager) !== String(currentUser.manager || '')) {
+    const assignmentError = await reportingToError([String(update.manager)], currentUser._id);
+    if (assignmentError) return res.status(400).json({ error: { message: assignmentError } });
   }
 
   const managerChangeError = await managerCanChange(currentUser, update);

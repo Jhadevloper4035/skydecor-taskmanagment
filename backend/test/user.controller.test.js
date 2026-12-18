@@ -558,10 +558,10 @@ test('cannot add another director while reporting relationships exist', async ()
   );
 
   assert.equal(response.statusCode, 400);
-  assert.match(response.body.error.message, /remove the existing reporting person/i);
+  assert.match(response.body.error.message, /only one person/i);
 });
 
-test('changing a primary manager requires removing existing assignments first', async () => {
+test('changing a primary manager cannot retain other reporting people', async () => {
   let saved;
   User.findById = async () => ({ _id: 'manager-1', role: 'manager', manager: 'director-1', additionalDirectors: ['director-2'], reportingTo: ['director-1', 'director-2', 'other-parent'] });
   User.findOne = async (filter) => ({ _id: filter._id, role: 'director', status: 'active' });
@@ -624,11 +624,12 @@ test('director cannot create a team lead directly', async () => {
   assert.equal(response.body.error.message, 'Only administrators can create users');
 });
 
-test('promotion cannot replace a reporting person without removal first', async () => {
+test('promotion can replace the primary reporting person', async () => {
   AuditLog.create = async () => [{}];
   User.findById = async () => ({ _id: 'lead-1', role: 'team-lead', manager: 'manager-1' });
   User.findOne = async (filter) => ({ _id: filter._id, role: 'director', status: 'active' });
   User.countDocuments = async () => 0;
+  User.find = (filter) => ({ select() { return this; }, limit: async () => filter._id ? filter._id.$in.map((_id) => ({ _id })) : [] });
   User.findByIdAndUpdate = async (_id, update) => {
     assert.equal(update.role, 'manager');
     assert.equal(update.manager, 'director-1');
@@ -641,8 +642,7 @@ test('promotion cannot replace a reporting person without removal first', async 
     response,
   );
 
-  assert.equal(response.statusCode, 400);
-  assert.match(response.body.error.message, /remove the existing reporting person/i);
+  assert.equal(response.statusCode, 200);
 });
 
 test('director can update a team lead under one of their managers', async () => {
@@ -1032,6 +1032,23 @@ test('changing a primary manager is validated even when reporting relationships 
   assert.match(response.body.error.message, /active team lead/i);
 });
 
+test('an administrator can replace a reporting manager in one update', async () => {
+  const userId = new mongoose.Types.ObjectId().toString();
+  const oldId = new mongoose.Types.ObjectId().toString();
+  const newId = new mongoose.Types.ObjectId().toString();
+  let saved;
+  User.findById = async () => ({ _id: userId, role: 'team-lead', manager: oldId, reportingTo: [oldId], additionalDirectors: [] });
+  User.findOne = async () => ({ _id: newId, role: 'manager', status: 'active' });
+  User.countDocuments = async () => 0;
+  User.find = (filter) => ({ select() { return this; }, limit: async () => filter._id ? filter._id.$in.map((_id) => ({ _id })) : [] });
+  User.findByIdAndUpdate = async (_id, update) => { saved = update; return { _id, ...update }; };
+  const response = res();
+  await updateUser({ user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, params: { id: userId }, body: { manager: newId, reportingTo: [newId] } }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(saved.manager, newId);
+  assert.deepEqual(saved.reportingTo, [newId]);
+});
+
 test('reporting changes notify the affected user with added and removed people', async () => {
   const { Notification } = await import('../src/models/notification.model.js');
   const previousState = mongoose.connection.readyState;
@@ -1098,4 +1115,35 @@ test('an administrator can clear a team lead primary reporting person before rea
   assert.equal(response.statusCode, 200);
   assert.equal(saved.manager, null);
   assert.deepEqual(saved.reportingTo, []);
+});
+
+test('directors cannot be assigned a reporting person but legacy assignments can be cleared', async () => {
+  const directorId = new mongoose.Types.ObjectId().toString();
+  const parentId = new mongoose.Types.ObjectId().toString();
+  const actor = { _id: new mongoose.Types.ObjectId(), role: 'admin' };
+  User.find = (filter) => ({ select() { return this; }, limit: async () => filter._id ? filter._id.$in.map((_id) => ({ _id })) : [] });
+  User.findByIdAndUpdate = async (_id, update) => ({ _id, ...update });
+
+  User.findById = async () => ({ _id: directorId, role: 'director', reportingTo: [] });
+  const assignment = res();
+  await updateUser({ user: actor, params: { id: directorId }, body: { reportingTo: [parentId] } }, assignment);
+  assert.equal(assignment.statusCode, 400);
+  assert.match(assignment.body.error.message, /directors cannot report/i);
+
+  User.findById = async () => ({ _id: directorId, role: 'director', reportingTo: [parentId] });
+  const unchanged = res();
+  await updateUser({ user: actor, params: { id: directorId }, body: { name: 'Updated' } }, unchanged);
+  assert.equal(unchanged.statusCode, 200);
+  const cleared = res();
+  await updateUser({ user: actor, params: { id: directorId }, body: { reportingTo: [] } }, cleared);
+  assert.equal(cleared.statusCode, 200);
+  assert.deepEqual(cleared.body.data.reportingTo, []);
+});
+
+test('a director cannot be created with a reporting relationship', async () => {
+  const parentId = new mongoose.Types.ObjectId().toString();
+  const response = res();
+  await createUser({ user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, body: { name: 'Director', email: 'director@example.com', phone: '9876543210', role: 'director', reportingTo: [parentId] } }, response);
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body.error.message, /directors cannot report/i);
 });

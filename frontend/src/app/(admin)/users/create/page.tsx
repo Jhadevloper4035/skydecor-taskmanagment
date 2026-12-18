@@ -1,4 +1,5 @@
 import PageMetaData from '@/components/PageTitle'
+import InfoTooltip from '@/components/InfoTooltip'
 import PageBreadcrumb from '@/components/layout/PageBreadcrumb'
 import IconifyIcon from '@/components/wrappers/IconifyIcon'
 import { useAuthContext } from '@/context/useAuthContext'
@@ -61,6 +62,7 @@ const CreateUserPage = () => {
   const reportingUsers = users.filter((item) => item.role === reportingRole && item.status === 'active')
   const reportingLabel = form.role === 'manager' ? 'Reporting Director' : form.role === 'team-lead' ? 'Reporting Manager' : 'Team Lead'
   const canSelectReportingUser = canManageUsers && Boolean(form.role) && !nonReportingRoles.includes(form.role)
+  const showReportsTo = Boolean(userId && form.role && !['admin', 'director'].includes(form.role))
   const descendants = new Set<string>(userId ? [userId] : [])
   let foundDescendant = true
   while (foundDescendant) {
@@ -78,7 +80,7 @@ const CreateUserPage = () => {
     .filter((person) => person._id !== userId && (!descendants.has(person._id) || form.reportingTo?.includes(person._id)) && (person.status === 'active' || form.reportingTo?.includes(person._id)))
     .map((person) => ({ value: person._id, label: `${person.name} (${roleLabel(person.role)})${person.status !== 'active' ? ' (inactive)' : ''}`, isDisabled: person.status !== 'active' || (!assignedPeople.has(person._id) && (assignedPeople.size > 0 || (form.reportingTo || []).some((id) => id !== person._id))) }))
   const directReports = users.filter((person) => person._id !== userId && [person.manager, ...(person.additionalDirectors || []), ...(person.reportingTo || [])].includes(userId || ''))
-  const teamOptions = users.filter((person) => person.status === 'active' && person._id !== userId && !['admin', 'superadmin'].includes(person.role) && ![person.manager, ...(person.additionalDirectors || []), ...(person.reportingTo || [])].some(Boolean)).map((person) => ({ value: person._id, label: `${person.name} (${roleLabel(person.role)})` }))
+  const teamOptions = users.filter((person) => person.status === 'active' && person._id !== userId && !['admin', 'superadmin', 'director'].includes(person.role) && ![person.manager, ...(person.additionalDirectors || []), ...(person.reportingTo || [])].some(Boolean)).map((person) => ({ value: person._id, label: `${person.name} (${roleLabel(person.role)})` }))
   const missingReports = (form.reportingTo || []).filter((id) => !users.some((person) => person._id === id))
   reportingOptions.push(...missingReports.map((id) => ({ value: id, label: 'Previously assigned person (unavailable)', isDisabled: true })))
 
@@ -215,10 +217,7 @@ const CreateUserPage = () => {
           {error && <Alert variant="danger">{error}</Alert>}
           <Form onSubmit={createUser}>
             <Row className="g-3">
-              <Col xs={12}>
-                <h5 className="mb-0">Account and reporting</h5>
-              </Col>
-              <Col md={canSelectReportingUser ? 6 : 12}>
+              <Col md={canSelectReportingUser && showReportsTo ? 4 : 6}>
                 <Form.Group controlId="create-user-role">
                   <Form.Label>Account type</Form.Label>
                   <Form.Select required value={form.role} disabled={rolesLoading || originalUser?.role === 'admin'} onChange={(event) => {
@@ -232,7 +231,7 @@ const CreateUserPage = () => {
                 </Form.Group>
               </Col>
               {canSelectReportingUser && (
-                <Col md={6}>
+                <Col md={showReportsTo ? 4 : 6}>
                   <Form.Group controlId="create-user-manager">
                     <Form.Label>{reportingLabel}</Form.Label>
                     <Form.Select required={!userId} value={form.manager} onChange={(event) => {
@@ -242,13 +241,13 @@ const CreateUserPage = () => {
                     }}>
                       <option value="">Select {reportingRole === 'team-lead' ? 'a team lead' : `a ${reportingRole}`}</option>
                       {form.manager && !reportingUsers.some((person) => person._id === form.manager) && <option value={form.manager}>{users.find((person) => person._id === form.manager)?.name || 'Previously assigned person'} (unavailable)</option>}
-                      {reportingUsers.filter((reportingUser) => reportingUser._id !== userId).map((reportingUser) => <option key={reportingUser._id} value={reportingUser._id} disabled={Boolean(userId && assignedPeople.size && !assignedPeople.has(reportingUser._id))}>{reportingUser.name}</option>)}
+                      {reportingUsers.filter((reportingUser) => reportingUser._id !== userId && (!descendants.has(reportingUser._id) || reportingUser._id === form.manager)).map((reportingUser) => <option key={reportingUser._id} value={reportingUser._id}>{reportingUser.name}</option>)}
                     </Form.Select>
                   </Form.Group>
                 </Col>
               )}
-              {userId && !privilegedRoles.includes(form.role) && (
-                <Col xs={12}>
+              {showReportsTo && (
+                <Col md={canSelectReportingUser ? 4 : 6}>
                   <Form.Group controlId="edit-user-reporting-to">
                     <Form.Label>Reports to</Form.Label>
                     <ReactSelect
@@ -261,8 +260,16 @@ const CreateUserPage = () => {
                       onChange={(selected) => setForm({ ...form, reportingTo: selected.map((option) => option.value) })}
                       placeholder="Select reporting people"
                     />
-                    <Form.Text className="text-muted">A person can report to one person. Remove and save the current assignment before choosing another.</Form.Text>
+                    <Form.Text className="text-muted">A person can report to one person. Change the primary reporting person above to replace the current assignment.</Form.Text>
                   </Form.Group>
+                </Col>
+              )}
+              {userId && form.role === 'director' && (form.manager || (form.additionalDirectors || []).length > 0 || (form.reportingTo || []).length > 0) && (
+                <Col xs={12}>
+                  <Alert variant="warning" className="mb-0">
+                    This director has an existing reporting assignment. Directors are at the top of the hierarchy.
+                    <Button type="button" size="sm" variant="outline-warning" className="ms-2" onClick={() => setForm({ ...form, manager: '', additionalDirectors: [], reportingTo: [] })}>Clear assignment</Button>
+                  </Alert>
                 </Col>
               )}
               {isAdmin && form.role === 'director' && form.department && (
@@ -343,29 +350,31 @@ const CreateUserPage = () => {
           </Form>
           {userId && originalUser?._id === userId && (
             <div className="border rounded p-3 mt-4">
-              <div className="d-flex flex-column flex-lg-row align-items-lg-center gap-3 mb-3">
-                <div className="flex-grow-1">
-                  <h5 className="mb-1">Direct team</h5>
-                  <p className="text-muted mb-0">Only unassigned people can be added. Remove a person from their current team first. Changes save immediately and notify the member.</p>
-                </div>
-                <div className="d-flex flex-wrap flex-sm-nowrap gap-2 align-items-start flex-grow-1">
-                  <div className="flex-grow-1" style={{ minWidth: 220 }}>
-                    <ReactSelect
-                      className="user-reporting-select"
-                      classNamePrefix="react-select"
-                      inputId="add-team-member"
-                      aria-label="Select a team member"
-                      options={teamOptions}
-                      value={teamOptions.find((option) => option.value === teamMember) || null}
-                      onChange={(option) => setTeamMember(option?.value || '')}
-                      placeholder="Select a person to add"
-                      isDisabled={teamSaving || originalUser.status !== 'active'}
-                    />
+              <Row className="g-2 align-items-center mb-3">
+                <Col xs={12} lg={3}>
+                  <h5 className="mb-0">Direct team<InfoTooltip label="direct team" text="Only unassigned people can be added. Remove a person from their current team first. Changes save immediately and notify the member." /></h5>
+                </Col>
+                <Col xs={12} lg={9}>
+                  <div className="d-flex align-items-center gap-2">
+                    <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                      <ReactSelect
+                        className="user-reporting-select"
+                        classNamePrefix="react-select"
+                        inputId="add-team-member"
+                        aria-label="Select a team member"
+                        options={teamOptions}
+                        value={teamOptions.find((option) => option.value === teamMember) || null}
+                        onChange={(option) => setTeamMember(option?.value || '')}
+                        placeholder="Select a person to add"
+                        isDisabled={teamSaving || originalUser.status !== 'active'}
+                      />
+                    </div>
+                    <Button className="flex-shrink-0 text-nowrap" type="button" disabled={!teamMember || teamSaving || originalUser.status !== 'active'} onClick={() => { const member = users.find((person) => person._id === teamMember); if (member) void changeTeamMember(member, true) }}>Add member</Button>
                   </div>
-                  <Button type="button" disabled={!teamMember || teamSaving || originalUser.status !== 'active'} onClick={() => { const member = users.find((person) => person._id === teamMember); if (member) void changeTeamMember(member, true) }}>Add member</Button>
-                </div>
-              </div>
+                </Col>
+              </Row>
               {originalUser.status !== 'active' && <p className="text-muted">Activate this user before adding team members.</p>}
+              <h6 className="mb-2">Team members ({directReports.length})</h6>
               {directReports.length ? directReports.map((member) => (
                 <div key={member._id} className="d-flex flex-wrap align-items-center justify-content-between gap-2 border-top py-2">
                   <span>{member.name} <span className="text-muted">({roleLabel(member.role)}{member.status !== 'active' ? ', inactive' : ''})</span></span>
