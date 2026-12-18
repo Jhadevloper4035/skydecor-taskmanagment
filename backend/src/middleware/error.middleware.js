@@ -7,6 +7,7 @@ export function errorHandler(err, req, res, next) {
     return res.status(409).json({ error: { message: 'Email or mobile number is already in use' } });
   }
   if (err.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: { message: 'Each file must be 25 MB or smaller.' } });
     return res.status(400).json({ error: { message: err.message } });
   }
 

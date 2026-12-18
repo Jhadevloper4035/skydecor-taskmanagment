@@ -1,6 +1,7 @@
 import { Button, FormLabel, FormText } from 'react-bootstrap'
 
 import Dropzone from 'react-dropzone'
+import { toast } from 'react-toastify'
 
 import useFileUploader from '@/hooks/useFileUploader'
 import type { DropzoneFormInputProps } from '@/types/component-props'
@@ -38,7 +39,18 @@ const DropzoneFormInput = ({
     <>
       {label && <FormLabel className={labelClassName}>{label}</FormLabel>}
 
-      <Dropzone onDrop={(acceptedFiles) => handleAcceptedFiles(acceptedFiles, onFileUpload)} maxFiles={5}>
+      <Dropzone
+        onDrop={(acceptedFiles, rejectedFiles) => {
+          if (rejectedFiles.length && onFileUpload) {
+            toast.error(rejectedFiles.some(({ errors }) => errors.some(({ code }) => code === 'file-too-large'))
+              ? 'Each file must be 25 MB or smaller.'
+              : 'Select up to 5 files at a time.')
+          }
+          if (acceptedFiles.length) handleAcceptedFiles(acceptedFiles, onFileUpload)
+        }}
+        maxFiles={5}
+        maxSize={onFileUpload ? 25 * 1024 * 1024 : undefined}
+      >
         {({ getRootProps, getInputProps }) => (
           <div className="dropzone dropzone-custom">
             <div className="dz-message" {...getRootProps()}>

@@ -382,7 +382,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 labelClassName="fs-14 mb-1"
                 iconProps={{ icon: 'bx:cloud-upload', height: 34, width: 34 }}
                 text="Drag & drop files here, or browse"
-                helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
+                helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 25 MB each.</span>}
                 showPreview={false}
                 onFileUpload={uploadFiles}
               />
@@ -390,7 +390,7 @@ const TaskCreateCard = ({ taskId }: { taskId?: string }) => {
                 <div className="text-muted fs-13 mt-2">
                   <div className="d-flex align-items-center gap-2 mb-1">
                     <Spinner className="spinner-border-sm" tag="span" />
-                    <span>Uploading attachment... {uploadProgress}%</span>
+                    <span>{uploadProgress === 100 ? 'Scanning and saving attachment...' : `Uploading attachment... ${uploadProgress}%`}</span>
                   </div>
                   <div className="progress" style={{ height: 6 }}>
                     <div className="progress-bar" style={{ width: `${uploadProgress}%` }} />

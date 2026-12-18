@@ -2,11 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import { handleMultipartUpload, uploadRouter } from '../src/routes/upload.routes.js';
+import { multipartUpload } from '../src/middleware/upload.middleware.js';
+import { MAX_UPLOAD_BYTES } from '../src/services/upload.service.js';
 
 test('upload router does not expose direct presigned uploads', () => {
   const routes = uploadRouter.stack.map((layer) => layer.route?.path).filter(Boolean);
 
   assert.deepEqual(routes, ['/multipart']);
+});
+
+test('multipart uploads accept 25 MB and reject larger files', async () => {
+  const parse = (size) => new Promise((resolve, reject) => {
+    const request = new PassThrough();
+    request.method = 'POST';
+    request.headers = { 'content-type': 'multipart/form-data; boundary=test', 'transfer-encoding': 'chunked' };
+    multipartUpload(request, {}, (error) => error ? reject(error) : resolve(request.files));
+    request.write('--test\r\nContent-Disposition: form-data; name="files"; filename="test.pdf"\r\nContent-Type: application/pdf\r\n\r\n');
+    request.write(Buffer.alloc(size));
+    request.end('\r\n--test--\r\n');
+  });
+
+  const files = await parse(MAX_UPLOAD_BYTES);
+  assert.equal(files[0].size, MAX_UPLOAD_BYTES);
+  await assert.rejects(parse(MAX_UPLOAD_BYTES + 2), { code: 'LIMIT_FILE_SIZE' });
 });
 
 test('upload concurrency is limited and aborted requests release capacity', async () => {

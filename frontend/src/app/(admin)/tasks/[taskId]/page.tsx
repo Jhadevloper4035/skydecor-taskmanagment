@@ -598,13 +598,13 @@ const TaskDetail = () => {
                           iconProps={{ icon: 'bx:cloud-upload', height: 28, width: 28 }}
                           text="Attach submission evidence"
                           textClassName="fs-5"
-                          helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
+                          helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 25 MB each.</span>}
                           showPreview={false}
                           onFileUpload={uploadSubmissionFiles}
                         />
                         {submissionUploading && (
                           <div className="text-muted fs-13 mt-2">
-                            <div className="d-flex align-items-center gap-2 mb-1"><Spinner className="spinner-border-sm" tag="span" />Uploading attachment... {submissionUploadProgress}%</div>
+                            <div className="d-flex align-items-center gap-2 mb-1"><Spinner className="spinner-border-sm" tag="span" />{submissionUploadProgress === 100 ? 'Scanning and saving attachment...' : `Uploading attachment... ${submissionUploadProgress}%`}</div>
                             <div className="progress" style={{ height: 6 }}><div className="progress-bar" style={{ width: `${submissionUploadProgress}%` }} /></div>
                           </div>
                         )}
@@ -703,7 +703,7 @@ const TaskDetail = () => {
                     iconProps={{ icon: 'bx:cloud-upload', height: 28, width: 28 }}
                     text="Attach files"
                     textClassName="fs-5"
-                    helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
+                    helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 25 MB each.</span>}
                     showPreview={false}
                     onFileUpload={uploadNoteFiles}
                   />
@@ -711,7 +711,7 @@ const TaskDetail = () => {
                     <div className="text-muted fs-13 mt-2">
                       <div className="d-flex align-items-center gap-2 mb-1">
                         <Spinner className="spinner-border-sm" tag="span" />
-                        <span>Uploading attachment... {uploadNoteProgress}%</span>
+                        <span>{uploadNoteProgress === 100 ? 'Scanning and saving attachment...' : `Uploading attachment... ${uploadNoteProgress}%`}</span>
                       </div>
                       <div className="progress" style={{ height: 6 }}>
                         <div className="progress-bar" style={{ width: `${uploadNoteProgress}%` }} />

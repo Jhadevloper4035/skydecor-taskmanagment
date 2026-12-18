@@ -624,7 +624,7 @@ const TODO = () => {
                               <div className="text-muted fs-13 mt-2">
                                 <div className="d-flex align-items-center gap-2 mb-1">
                                   <Spinner className="spinner-border-sm" tag="span" />
-                                  <span>Uploading attachment... {uploadProgress}%</span>
+                                  <span>{uploadProgress === 100 ? 'Scanning and saving attachment...' : `Uploading attachment... ${uploadProgress}%`}</span>
                                 </div>
                                 <div className="progress" style={{ height: 6 }}>
                                   <div className="progress-bar" style={{ width: `${uploadProgress}%` }} />
@@ -662,14 +662,14 @@ const TODO = () => {
                             labelClassName="form-label"
                             iconProps={{ icon: 'bx:cloud-upload', height: 30, width: 30 }}
                             text="Attach files"
-                            helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 10 MB each.</span>}
+                            helpText={<span className="text-muted fs-13">PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG/JPEG, PNG, WebP. Up to 5 files, 25 MB each.</span>}
                             showPreview={false}
                             onFileUpload={uploadFiles}
                           />
                           {uploading && (
                             <div className="text-muted fs-13 mt-2">
                               <Spinner className="spinner-border-sm me-2" tag="span" />
-                              Uploading attachments... {uploadProgress}%
+                              {uploadProgress === 100 ? 'Scanning and saving attachments...' : `Uploading attachments... ${uploadProgress}%`}
                             </div>
                           )}
                           {form.attachments.map((file) => (

@@ -180,9 +180,9 @@ const CreateProject = () => {
                       </Form.Group>
                     </Col>
                     <Col xs={12}>
-                      <div className="mb-1"><span className="fs-14">Project attachments (optional)</span><InfoTooltip label="project attachments" text="PDF, Office documents, CSV, TXT and images. Up to 5 files per upload, 10 MB each; 10 files per project." /></div>
+                      <div className="mb-1"><span className="fs-14">Project attachments (optional)</span><InfoTooltip label="project attachments" text="PDF, Office documents, CSV, TXT and images. Up to 5 files per upload, 25 MB each; 10 files per project." /></div>
                       <DropzoneFormInput iconProps={{ icon: 'bx:cloud-upload', height: 34, width: 34 }} text="Drag & drop files here, or browse" showPreview={false} onFileUpload={uploadFiles} />
-                      {uploading && <p role="status" className="text-muted mt-2 mb-0">Uploading attachments… {uploadProgress}%</p>}
+                      {uploading && <p role="status" className="text-muted mt-2 mb-0">{uploadProgress === 100 ? 'Scanning and saving attachments...' : `Uploading attachments... ${uploadProgress}%`}</p>}
                       {uploadFailed && <Button type="button" variant="link" className="px-0" onClick={() => { setUploadFailed(false); setError('') }}>Continue without the failed upload</Button>}
                       {attachments.length > 0 && <div className="attachment-list mt-3">{attachments.map((file) => <div className="attachment-row" key={file.key}><span className="attachment-icon"><IconifyIcon icon="bx:paperclip" /></span><span className="attachment-meta"><span className="attachment-name">{file.originalName || 'Attachment'}</span></span><Button variant="link" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((item) => item.key !== file.key))} aria-label={`Remove ${file.originalName || 'attachment'}`}><IconifyIcon icon="bx:x" /></Button></div>)}</div>}
                     </Col>

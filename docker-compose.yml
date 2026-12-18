@@ -21,6 +21,10 @@ services:
   clamav:
     image: clamav/clamav:stable
     restart: unless-stopped
+    environment:
+      CLAMD_CONF_StreamMaxLength: 26M
+      CLAMD_CONF_MaxFileSize: 26M
+      CLAMD_CONF_AlertExceedsMax: 'yes'
     volumes:
       - clamav_database:/var/lib/clamav
 

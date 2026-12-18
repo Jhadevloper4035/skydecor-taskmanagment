@@ -104,7 +104,9 @@ For tasks linked to a project, the project owner or any collaborator may create 
 
 Project creation and owner-only updates accept up to 10 attachments returned by the existing authenticated upload endpoint. Project details return short-lived signed download URLs to authorized project users. Removing an attachment from a project does not delete the stored file.
 
-Multipart uploads are limited to 30 requests per user and IP per 15 minutes and two concurrent requests per API process. Each request can contain up to five 10 MB files. The S3 credentials must allow `s3:DeleteObject` on the upload prefix so a failed batch can be cleaned up; cleanup failures are logged for operational follow-up. The concurrency limit applies separately to each API process.
+Multipart uploads are limited to 30 requests per user and IP per 15 minutes and two concurrent requests per API process. Each request can contain up to five 25 MB files. The S3 credentials must allow `s3:DeleteObject` on the upload prefix so a failed batch can be cleaned up; cleanup failures are logged for operational follow-up. The concurrency limit applies separately to each API process.
+
+Uploads require a healthy ClamAV service and are rejected if scanning is unavailable. The first start can take several minutes while ClamAV downloads its signatures. If the error persists, check the ClamAV container health and logs, network connectivity between the backend and `clamav:3310`, and whether the host has enough memory; backend logs report scanner connection failures and timeouts without logging file contents. Restarting or deploying the Compose services is required to apply scanner configuration changes. The upload transfer indicator reaches 100% before scanning, image processing and storage finish.
 
 Admins can create departments from the Departments page using a name and unique code. When creating a manager, team lead or team member, admins can optionally select an active department. Existing users can be assigned or moved through User Management. Department assignment does not change reporting relationships or project access. `GET /api/projects/departments` lists active departments.
 

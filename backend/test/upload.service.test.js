@@ -4,7 +4,7 @@ import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { env } from '../src/config/env.js';
-import { createAttachmentToken, detectUploadType, trustedAttachment, uploadMultipartFiles } from '../src/services/upload.service.js';
+import { MAX_UPLOAD_BYTES, createAttachmentToken, detectUploadType, trustedAttachment, uploadMultipartFiles } from '../src/services/upload.service.js';
 import { scanUpload } from '../src/services/malware-scan.service.js';
 
 async function scanner(reply) {
@@ -27,6 +27,13 @@ test('scanner rejects infected and unavailable files', async () => {
   const previous = env.clamav.port;
   env.clamav.port = 1;
   try { await assert.rejects(scanUpload(Buffer.from('file')), { statusCode: 503 }); } finally { env.clamav.port = previous; }
+});
+
+test('accepts files up to 25 MB and rejects larger files', () => {
+  const file = { originalname: 'large.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n') };
+  assert.equal(MAX_UPLOAD_BYTES, 25 * 1024 * 1024);
+  assert.equal(detectUploadType({ ...file, size: MAX_UPLOAD_BYTES })?.key, 'pdf');
+  assert.equal(detectUploadType({ ...file, size: MAX_UPLOAD_BYTES + 1 }), null);
 });
 
 test('CSV upload rejects formulas including quoted and multiline fields', () => {

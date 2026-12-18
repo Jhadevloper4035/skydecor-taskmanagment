@@ -10,7 +10,7 @@ function reject(statusCode, message) {
 export const multipartUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: MAX_UPLOAD_BYTES,
+    fileSize: MAX_UPLOAD_BYTES + 1,
     files: MAX_UPLOAD_FILES,
     fields: 5,
     parts: MAX_UPLOAD_FILES + 5,

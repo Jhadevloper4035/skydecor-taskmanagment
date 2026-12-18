@@ -10,7 +10,7 @@ export function uploadMultipartFiles<T>(files: File[], token: string, onProgress
     request.withCredentials = true
     request.setRequestHeader('Authorization', `Bearer ${token}`)
     request.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100))
+      if (event.lengthComputable) onProgress?.(Math.floor((event.loaded / event.total) * 100))
     }
     request.onload = () => {
       try {

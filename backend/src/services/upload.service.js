@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { env } from '../config/env.js';
 import { scanUpload } from './malware-scan.service.js';
 
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_UPLOAD_FILES = 5;
 
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
@@ -244,11 +244,11 @@ export async function signAttachmentUrls(attachments = []) {
 
 async function compressIfImage(file, type) {
   if (type.key === 'jpeg') {
-    return sharp(file.buffer, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+    return sharp(file.buffer, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
   }
 
   if (type.key === 'png') {
-    return sharp(file.buffer, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).png({ compressionLevel: 9, palette: true }).toBuffer();
+    return sharp(file.buffer, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).png({ compressionLevel: 6 }).toBuffer();
   }
 
   if (type.key === 'webp') {
@@ -269,6 +269,9 @@ export async function uploadMultipartFiles(files, user) {
   const attemptedKeys = [];
   try {
     for (const file of files) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        throw uploadError(400, 'Each file must be 25 MB or smaller.');
+      }
       const type = detectUploadType(file);
       if (!type) {
         throw uploadError(400, `Unsupported or suspicious file: ${file.originalname}`);
@@ -276,7 +279,13 @@ export async function uploadMultipartFiles(files, user) {
 
       await scanUpload(file.buffer);
 
-      const body = await compressIfImage(file, type);
+      let body;
+      try {
+        body = await compressIfImage(file, type);
+      } catch (error) {
+        if (type.kind !== 'image') throw error;
+        throw uploadError(400, `Unable to process image: ${file.originalname}`);
+      }
       if (body.length > MAX_UPLOAD_BYTES) {
         throw uploadError(400, `File is too large after processing: ${file.originalname}`);
       }
